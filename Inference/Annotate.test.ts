@@ -41,7 +41,21 @@ void describe("Fixture file pairs", async () => {
 
 	for await (const [key, output] of outs.entries()) {
 		await it(key, () => {
-			expect(output).toEqual(Option.OfNullable(exps.get(key)))
+			const exp = Option.OfNullable(exps.get(key))
+			terseFailure(() => expect(output).toEqual(exp))
 		})
 	}
 })
+
+// We only need the diff, not a matcher dump and stack trace.
+const terseFailure = (assertion: () => void): void => {
+	try { assertion() }
+	catch (e1) {
+		if (!(e1 instanceof Error)) throw e1
+		else {
+			const e2 = new Error(e1.message)
+			e2.stack = ""
+			throw e2
+		}
+	}
+}

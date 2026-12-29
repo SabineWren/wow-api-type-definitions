@@ -23,7 +23,6 @@ Fn_Call_Str_From_StrCallExpr = fooStrUnion "1"-- "$1"
 
 Fn_Call_Num_From_Id = id(1)
 
--- TODO - Id over-solves on first use. Investigate Hindley-Milner.
 Fn_Call_Str_From_Id = id("1")
 
 Fn_Call_Num_IIFE_Id = (function(a) return a end)(1)
