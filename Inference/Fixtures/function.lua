@@ -20,3 +20,7 @@ function L(x)
 	local y = x .. 1
 	return x + 1
 end
+
+function Multiple_Return(x)
+	return x + 1, x + 2
+end

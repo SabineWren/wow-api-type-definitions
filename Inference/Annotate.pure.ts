@@ -7,7 +7,9 @@ import { Zonk } from "./Zonk.pure.ts"
 import { State } from "./Lib/State/pure.ts"
 import { Array, Option, Pipe } from "purity-seal"
 
-const isAllCaps = (name: string): boolean => /^[A-Z][A-Z_0-9]*$/.test(name)
+const id = <A>(a: A): A => a
+const bracket = (a: string): string => "(" + a + ")"
+const is_All_Caps = (name: string): boolean => /^[A-Z][A-Z_0-9]*$/.test(name)
 
 /** Reads all files, infers types, then writes annotations. */
 export const AnnotateFiles = (files: Array<Array<N.Node>>): Option<string>[] => {
@@ -53,43 +55,86 @@ const annotateFunction = (name: string, type: Type.Function<never>): string => {
 	return [...genericLine, ...params, ...returns, header].join("\n")
 }
 
-const annotateAssignment = (name: string, type: Exclude<Type.Solved, Type.Function<never>>): string => {
-	// Heuristically detect global constants as SNAKE_CASE literals.
-	// Additional sanity checks where it makes sense.
-	if (
-		(type._tag === "literal" || type._tag === "table" && type.Fields.length > 0)
-		&& isAllCaps(name)
+/** We make some assumptions here:
+* - All literals are SCREAMING_SNAKE_CASE
+* - An empty table can never be a literal
+* - Every non-empty table has a statically known type.
+*/
+const annotateAssignment = (
+	name: string,
+	type: Exclude<Type.Solved, Type.Function<never>>,
+): string =>
+	is_All_Caps(name) && (
+		type._tag === "literal"
+		|| type._tag === "table" && type.Fields.length > 0
 	)
-		return annotateConstant(name, type)
-	else {
-		return [
+		? `${name} = ${literalValue(type)}`
+		: [
 			`---@type ${annotateType(type)}`,
 			`${name} = ${assignmentValue(type)}`,
 		].join("\n")
+
+const literalValue = (type: Type.Literal | Type.Table<never>): string => {
+	switch (type._tag) {
+	case "literal": return type.Value
+	case "table": return annotateTableValue(type)
 	}
 }
 
-const annotateConstant = (name: string, type: Type.Literal | Type.Table<never>): string => {
-	const value = (() => {
-		switch (type._tag) {
-		case "literal": return type.Value
-		case "table": return annotateTableFields(type)
-		}
-	})()
-	return `${name} = ${value}`
-}
+const is_valid_identifier = (a: string): boolean =>
+	/^[A-Za-z_][A-Za-z_0-9]*$/.test(a)
+	&& !["true", "false", "nil"].includes(a)
+const annotateFieldKey = (name: string): string =>
+	is_valid_identifier(name) ? name : `[${name}]`
 
-// TODO - this assumes literal and non-literal tables get the
-// same annotation, which is certainly wrong.
-const annotateTableFields = (t: Type.Table<never>): string => Pipe(
+const annotateTableValue = (t: Type.Table<never>): string => Pipe(
 	t.Fields.map(f => {
-		const value = f.Type._tag === "literal"
-			? assignmentValue(f.Type)
-			: annotateType(f.Type)
-		return `${f.Name} = ${value}`
+		const value = f.Type._tag === "table" && f.Type.Fields.length > 0
+			? annotateTableValue(f.Type)
+			: assignmentValue(f.Type)
+		return `${annotateFieldKey(f.Name)} = ${value}`
 	}),
-	fields => `{ ${fields.join(", ")} }`
+	fields => `{ ${fields.join(", ")} }`,
 )
+
+/** Unlike {@link annotateInner}, we can allow unions without brackets. */
+const annotateFieldValue = (t: Type.Solved): string => Pipe(
+	annotateType(t),
+	t._tag === "function" ? bracket : id,
+)
+
+/** Function types and unions need parentheses when included in a list
+* @example number | string[]
+* @example (number | string)[]
+* @example fun(): number[]
+* @example (fun(): number)[]
+* @example { f: (fun(): number), a: string }
+* @example { f: (fun(): number, string) }
+*/
+const annotateInner = (t: Type.Solved): string => Pipe(
+	annotateType(t),
+	(
+		(t._tag === "union" && annotateMembers(t.Members).length > 1)
+		||
+		t._tag === "function"
+	) ? bracket : id,
+)
+
+const annotateTableType = (t: Type.Table<never>): string => {
+	if (t.Fields.length === 0 && t.ArrayElement !== undefined)
+		return `${annotateInner(t.ArrayElement)}[]`
+	else {
+		const fields = t.Fields
+			.map(f => `${annotateFieldKey(f.Name)}: ${annotateFieldValue(f.Type)}`)
+
+		// `[integer]` is LuaLS's equivalent to TypeScript's `[key: number]`
+		if (t.ArrayElement !== undefined) {
+			void fields.push(`[integer]: ${annotateInner(t.ArrayElement)}`)
+		}
+
+		return `{ ${fields.join(", ")} }`
+	}
+}
 
 const assignmentValue = (type: Type.Solved): string => {
 	switch(type._tag) {
@@ -102,11 +147,17 @@ const assignmentValue = (type: Type.Solved): string => {
 	}
 }
 
+const annotateMembers = (members: ReadonlySet<Type.Solved>): string[] => Pipe(
+	members.values().map(annotateInner),
+	// Different literals can share a base type.
+	xs => [...new Set(xs)],
+)
+
 const annotateType = (t: Type.Solved): string => {
 	switch (t._tag) {
 	// ************ Branch ************
 	// TODO - Perhaps we should sort union members?
-	case "union": return [...t.Members.values().map(annotateType)].join(" | ")
+	case "union": return annotateMembers(t.Members).join(" | ")
 	// ************ Leaf ************
 	case "boolean": return "boolean"
 	case "bound": return nameGeneric(t.Index)
@@ -126,9 +177,7 @@ const annotateType = (t: Type.Solved): string => {
 	case "nil": return "nil"
 	case "number": return "number"
 	case "string": return "string"
-	case "table":
-		// TODO - This is probably wrong for non-literal tables.
-		return annotateTableFields(t)
+	case "table": return annotateTableType(t)
 	case "unknown": return "unknown"
 	}
 }

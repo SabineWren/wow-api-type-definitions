@@ -33,3 +33,9 @@ function K(x) end
 ---@return number
 ---@nodiscard
 function L(x) end
+
+---@param x number
+---@return number
+---@return number
+---@nodiscard
+function Multiple_Return(x) end
