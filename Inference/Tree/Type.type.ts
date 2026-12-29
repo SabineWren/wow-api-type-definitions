@@ -60,24 +60,29 @@ export type Table<MV> = Readonly<{
 	ArrayElement?: TypeTerm<MV>
 }>
 
-type single<MV> =
+/** Serializable types. */
+type flat<MV> =
 	| Boolean
 	| BoundVariable
 	| ClassType
-	| Function<MV>
 	| Literal
 	| MV
 	| Nil
 	| Number
 	| String
-	| Table<MV>
 	| Unknown
+/** Can be the contents of a union. Recursively serializable. */
+type single<MV> =
+	| flat<MV>
+	| Function<MV>
+	| Table<MV>
 
 type union<MV> = Readonly<{
 	_tag: "union"
 	Members: ReadonlySet<single<MV>>
 }>
 
+export type UnsolvedFlat = flat<MetaVariable>
 export type UnsolvedSingle = single<MetaVariable>
 export type UnsolvedUnion = union<MetaVariable>
 
