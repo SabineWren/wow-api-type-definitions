@@ -10,7 +10,7 @@ function G() end
 ---@generic A, B
 ---@param a A
 ---@param b B
----@return A x
+---@return A a
 ---@nodiscard
 function H(a, b) end
 
