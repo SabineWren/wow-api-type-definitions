@@ -97,8 +97,8 @@ const annotateTableValue = (t: Type.Table<never>): string => Pipe(
 	fields => `{ ${fields.join(", ")} }`,
 )
 
-/** Unlike {@link annotateInner}, we can allow unions without brackets. */
-const annotateFieldValue = (t: Type.Solved): string => Pipe(
+/** Relaxed version of {@link annotateWrapFuncUnion} */
+const annotateWrapFunc = (t: Type.Solved): string => Pipe(
 	annotateType(t),
 	t._tag === "function" ? bracket : id,
 )
@@ -111,7 +111,7 @@ const annotateFieldValue = (t: Type.Solved): string => Pipe(
 * @example { f: (fun(): number), a: string }
 * @example { f: (fun(): number, string) }
 */
-const annotateInner = (t: Type.Solved): string => Pipe(
+const annotateWrapFuncUnion = (t: Type.Solved): string => Pipe(
 	annotateType(t),
 	(
 		(t._tag === "union" && annotateMembers(t.Members).length > 1)
@@ -122,14 +122,14 @@ const annotateInner = (t: Type.Solved): string => Pipe(
 
 const annotateTableType = (t: Type.Table<never>): string => {
 	if (t.Fields.length === 0 && t.ArrayElement !== undefined)
-		return `${annotateInner(t.ArrayElement)}[]`
+		return `${annotateWrapFuncUnion(t.ArrayElement)}[]`
 	else {
 		const fields = t.Fields
-			.map(f => `${annotateFieldKey(f.Name)}: ${annotateFieldValue(f.Type)}`)
+			.map(f => `${annotateFieldKey(f.Name)}: ${annotateWrapFunc(f.Type)}`)
 
 		// `[integer]` is LuaLS's equivalent to TypeScript's `[key: number]`
 		if (t.ArrayElement !== undefined) {
-			void fields.push(`[integer]: ${annotateInner(t.ArrayElement)}`)
+			void fields.push(`[integer]: ${annotateWrapFuncUnion(t.ArrayElement)}`)
 		}
 
 		return `{ ${fields.join(", ")} }`
@@ -148,7 +148,7 @@ const assignmentValue = (type: Type.Solved): string => {
 }
 
 const annotateMembers = (members: ReadonlySet<Type.Solved>): string[] => Pipe(
-	members.values().map(annotateInner),
+	members.values().map(annotateWrapFuncUnion),
 	// Different literals can share a base type.
 	xs => [...new Set(xs)],
 )
@@ -164,11 +164,11 @@ const annotateType = (t: Type.Solved): string => {
 	case "class": return t.Name
 	case "function": {
 		const params = Pipe(
-			t.Params.map(p => `${p.Name}: ${annotateType(p.Type)}`),
+			t.Params.map(p => `${p.Name}: ${annotateWrapFunc(p.Type)}`),
 			xs => t.HasVararg ? [...xs, "..."] : xs,
 		)
 		const returns = Pipe(
-			t.Returns.map(r => annotateType(r.Type)),
+			t.Returns.map(r => annotateWrapFunc(r.Type)),
 			xs => xs.length > 0 ? `: ${xs.join(", ")}` : ""
 		)
 		return `fun(${params.join(", ")})${returns}`

@@ -25,3 +25,21 @@ end
 function Nested_Func_Multiple_Return()
 	return 1, function() return true, nil end
 end
+
+function Nested_Func_Triple_1(x)
+	return function()
+		return function() return x + 1 end
+	end
+end
+
+function Nested_Func_Triple_2()
+	return function(x)
+		return function() return x + 1 end
+	end
+end
+
+function Nested_Func_Triple_3()
+	return function()
+		return function(x) return x + 1 end
+	end
+end

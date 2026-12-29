@@ -30,3 +30,16 @@ function Nested_Func_Bool_Nil() end
 ---@return fun(): boolean, nil
 ---@nodiscard
 function Nested_Func_Multiple_Return() end
+
+---@param x number
+---@return fun(): (fun(): number)
+---@nodiscard
+function Nested_Func_Triple_1(x) end
+
+---@return fun(x: number): (fun(): number)
+---@nodiscard
+function Nested_Func_Triple_2() end
+
+---@return fun(): (fun(x: number): number)
+---@nodiscard
+function Nested_Func_Triple_3() end
