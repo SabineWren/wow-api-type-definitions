@@ -16,8 +16,8 @@ function Closure_Add_One_Transitive_2(a) end
 ---@nodiscard
 function Closure_Add_One_Shadowed(a) end
 
--- ---@generic A
--- ---@param a A
--- ---@return A a
--- ---@nodiscard
--- function Closure_Nested(a) end
+---@generic A
+---@param a A
+---@return A a
+---@nodiscard
+function Closure_Nested(a) end

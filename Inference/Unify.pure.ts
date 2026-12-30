@@ -82,12 +82,9 @@ const intersectTypes = (a: Type.Unsolved, b: Type.Unsolved): Type.Unsolved => {
 		const returns = intersectParamsOrReturns(a.Returns, b.Returns)
 		return Type.MkFunc(params, returns, a.HasVararg || b.HasVararg)
 	}
-	// TODO tables - intersect fields.
-	// What about field order?
 	else
-		// TODO - what to do if both concrete? Newest wins for now.
-		// Disjoint concrete types have no common value.
-		return b
+		// TODO tables - intersect fields. What about field order?
+		throw new Error("TODO disjoint concrete types. Implement a 'never' type.")
 }
 
 const constrainMetavariable = (id: number, other: Type.Unsolved): State<MetaContext, void> => ctx => {

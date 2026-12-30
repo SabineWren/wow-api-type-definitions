@@ -12,7 +12,7 @@ export type MetaContext = Readonly<{
 
 export const Empty: MetaContext = { Entries: new Map(), NextId: 0 }
 
-// TODO perf - should probably make a mutable version of this
+// perf - should probably make a mutable version of this
 export const FreshMeta: State<MetaContext, Type.Unsolved> = ctx => {
 	const id = ctx.NextId
 	const entries = new Map([
@@ -22,7 +22,7 @@ export const FreshMeta: State<MetaContext, Type.Unsolved> = ctx => {
 	return [Type.MkMeta(id), { Entries: entries, NextId: id + 1 }]
 }
 
-// TODO perf - should probably make a mutable version of this
+// perf - should probably make a mutable version of this
 export const Solve = (id: number, type: Type.Unsolved): State<MetaContext, void> => ctx => {
 	const entry = ctx.Entries.get(id)
 	if (entry === undefined)

@@ -17,6 +17,5 @@ function Closure_Add_One_Shadowed(a)
 	return a
 end
 
--- TODO - remove before flight - currently crashes code
--- local id = function(a) return a end
--- function Closure_Nested(a) return id(a) end
+local id = function(a) return a end
+function Closure_Nested(a) return id(a) end

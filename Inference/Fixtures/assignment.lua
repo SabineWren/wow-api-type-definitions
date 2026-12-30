@@ -1,0 +1,24 @@
+-- Casing indicates literal
+GLOBAL_ENUM_1 = 1
+GLOBAL_ENUM_5 = 5
+HELLO = "world!"
+FLAG = true
+SOME_COLOR = { r = 1.0, g = 0.52, b = 0 }
+
+-- Value indicates mutation
+W = nil
+EMPTY_TABLE = { }
+
+-- Casing indicates mutation
+x = 7
+y = "world"
+z = false
+WeIRd = 20
+
+-- Locals
+local x = 1
+local world = "hello!"
+
+-- Multiple assignments in one line
+x1, y1 = 1, "a"
+x2, y2 = 1
