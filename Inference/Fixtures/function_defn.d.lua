@@ -39,3 +39,9 @@ function L(x) end
 ---@return number
 ---@nodiscard
 function Multiple_Return(x) end
+--
+-- TODO - implement this after generics
+-- ---@param a boolean
+-- ---@return number | string
+-- ---@nodiscard
+-- function Conditional_Type_Return_Statement(a) end
