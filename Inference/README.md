@@ -1,12 +1,18 @@
+## Type Inference Pipeline
+- Collect - Find every variable, with corresponding scope and assignments.
+- Requirements - Intersect all constraints for a given variable. ex. `x + 1` needs `x` to be a number.
+- Solve & Generalize - Union all assignments to solve for each variable's type. Instantiate each generic function at its call sites. This part is tricky, because we might learn more about a function after instantiating it.
+- Annotate - Format solved AST into LuaLS type annotations.
+
+## AST
 3 stages of tree:
 1. Lua AST
 2. Types Unsolved (contains metavariables)
 3. Types Solved (Zonked)
 
 ```fs
-// Pseudocode
 LuaSourceFiles// string[][]
-|> Array.Map(ParseOrThrow)// AST[]
+|> Array.Map ParseOrThrow// AST[]
 |> Infer// Unsolved[] & Constraint State
 |> Solve// Solved[]
 |> Array.Filter(HasExports)
