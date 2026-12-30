@@ -17,8 +17,11 @@ import { State } from "./Lib/State/pure.ts"
 export const Instantiate = (t: Type.Unsolved): State<MetaContext, Type.Unsolved> => ctx => {
 	const solved = ApplySolutions(t, ctx)
 	const mvs = Type.GetMetaVariables(solved)
-	const [fresh, next] = State.TraverseArray(mvs, () => FreshMeta)(ctx)
-	const copies = new globalThis.Map(mvs.map((mv, i) => [mv, fresh[i]!]))
+	const [pairs, next] = State.TraverseArray(
+		mvs,
+		mv => State.Map(FreshMeta, fresh => [mv, fresh] as const),
+	)(ctx)
+	const copies = new globalThis.Map(pairs)
 	const s = Type.Map(solved, mv => copies.get(mv) ?? mv)
 	return [s, next]
 }
