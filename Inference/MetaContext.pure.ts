@@ -2,12 +2,34 @@ import * as Type from "./Tree/Type.type.ts"
 import { type Array, State } from "./Lib/pure.ts"
 import { Pipe } from "purity-seal"
 
-export type Constraint = Readonly<
-	/** ex. `x + 1` needs `x` to be a number. */
-	| { _tag: "require", Type: Type.Unsolved, Requirement: Type.Unsolved }
-	/** ex. `f(1)`. Result is what the call returns. */
-	| { _tag: "call", Callee: Type.Unsolved, Args: Array<Type.Unsolved>, Result: Type.MetaVariable }
->
+// TODO - move constraints to submodule
+/** ex. `x + 1` needs `x` to be a number. */
+export type Require = Readonly<{
+	_tag: "require"
+	Type: Type.Unsolved
+	Requirement: Type.Unsolved
+}>
+/** ex. `f(1)`. Result is what the call returns. */
+export type Call = Readonly<{
+	_tag: "call"
+	Callee: Type.Unsolved
+	Args: Array<Type.Unsolved>
+	Result: Type.MetaVariable
+}>
+export type Constraint = Require | Call
+
+const addConstraint = (constraint: Constraint): State<MetaContext, void> =>
+	State.Modify(ctx => ({
+		Constraints: seqAppend(ctx.Constraints, constraint),
+		Entries: ctx.Entries,
+		NextId: ctx.NextId,
+	}))
+const Require = (type: Type.Unsolved, requirement: Type.Unsolved): State<MetaContext, void> =>
+	addConstraint({ _tag: "require", Type: type, Requirement: requirement })
+const Call = (callee: Type.Unsolved, argTypes: Array<Type.Unsolved>, mv: Type.MetaVariable): State<MetaContext, void> =>
+	addConstraint({ _tag: "call", Callee: callee, Args: argTypes, Result: mv })
+export const Constraint = { Require, Call }
+
 export type MetaEntry = Readonly<
 	| { Solved: false }
 	| { Solved: true, Type: Type.Unsolved }
@@ -46,13 +68,6 @@ const setSolution = (ctx: MetaContext, id: number, type: Type.Unsolved): MetaCon
 	),
 	NextId: ctx.NextId,
 })
-
-export const AddConstraint = (constraint: Constraint): State<MetaContext, void> =>
-	State.Modify(ctx => ({
-		Constraints: seqAppend(ctx.Constraints, constraint),
-		Entries: ctx.Entries,
-		NextId: ctx.NextId,
-	}))
 
 export const Solve = (id: number, type: Type.Unsolved): State<MetaContext, void> =>
 	State.Modify(ctx => {

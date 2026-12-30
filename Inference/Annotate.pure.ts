@@ -1,8 +1,8 @@
 import type * as N from "./Tree/AST.type.ts"
 import type * as Type from "./Tree/Type.type.ts"
 import { Generalize } from "./Generalize.pure.ts"
-import { InferFiles, type GlobalVarSolved, type GlobalVarUnsolved } from "./Infer.pure.ts"
-import { Empty, type MetaContext } from "./MetaContext.pure.ts"
+import * as Infer from "./Infer.pure.ts"
+import { Empty } from "./MetaContext.pure.ts"
 import { Zonk } from "./Zonk.pure.ts"
 import { State } from "./Lib/State/pure.ts"
 import { Array, Option, Pipe } from "purity-seal"
@@ -11,13 +11,22 @@ const id = <A>(a: A): A => a
 const bracket = (a: string): string => "(" + a + ")"
 const is_All_Caps = (name: string): boolean => /^[A-Z][A-Z_0-9]*$/.test(name)
 
-/** Reads all files, infers types, then writes annotations. */
+/**
+* - Read all files
+* - Infer = Collect >> Solve >> Generalize >> Zonk
+* - Write all annotations.
+*/
 export const AnnotateFiles = (files: Array<Array<N.Node>>): Option<string>[] => {
-	const [globalsPerFile, ctx] = State.Run(InferFiles(files), Empty)
-
+	const [globalsPerFile, ctx] = Pipe(
+		State.Bind(
+			State.TraverseArray(files, Infer.Collect_File),
+			globals => State.Map(Infer.Solve_Constraints, () => globals),
+		),
+		a => State.Run(a, Empty),
+	)
 	return Pipe(
 		globalsPerFile,
-		Array.Map(Array.Map((g: GlobalVarUnsolved): GlobalVarSolved => ({
+		Array.Map(Array.Map((g: Infer.GlobalVarUnsolved): Infer.GlobalVarSolved => ({
 			Name: g.Name,
 			Type: Zonk(g.Type, ctx, Generalize(g, ctx)),
 		}))),
@@ -28,7 +37,7 @@ export const AnnotateFiles = (files: Array<Array<N.Node>>): Option<string>[] => 
 	)
 }
 
-const annotateGlobal = (g: GlobalVarSolved): string =>
+const annotateGlobal = (g: Infer.GlobalVarSolved): string =>
 	g.Type._tag === "function"
 		? annotateFunction(g.Name, g.Type)
 		: annotateAssignment(g.Name, g.Type)

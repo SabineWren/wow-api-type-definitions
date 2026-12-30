@@ -1,7 +1,7 @@
 import { Array, Option } from "purity-seal"
 import * as Type from "./Tree/Type.type.ts"
 import { Lookup, Refine, Solve, type MetaContext } from "./MetaContext.pure.ts"
-import { type State } from "./Lib/State/pure.ts"
+import { State } from "./Lib/State/pure.ts"
 
 // Follow metavariable chain until unsolved or concrete type
 const resolveMetaVariable = (t: Type.Unsolved, ctx: MetaContext): Type.Unsolved => {
@@ -87,25 +87,28 @@ const intersectTypes = (a: Type.Unsolved, b: Type.Unsolved): Type.Unsolved => {
 		throw new Error("TODO disjoint concrete types. Implement a 'never' type.")
 }
 
-const constrainMetavariable = (id: number, other: Type.Unsolved): State<MetaContext, void> => ctx => {
-	const [entry] = Lookup(id)(ctx)
-	if (!entry.Solved)
-		return Solve(id, other)(ctx)
-	else {
-		const current = resolveMetaVariable(Type.MkMeta(id), ctx)
-		const o = resolveMetaVariable(other, ctx)
-		// TODO - clean this up
-		// These next 2 cases are the same:
-		// The solution chain ended at an unsolved metavariable.
-		// Chain it to our current solution.
-		if (o._tag === "meta")
-			return o.Id === id ? [undefined, ctx] : Solve(o.Id, current)(ctx)
-		else if (current._tag === "meta")
-			return Solve(current.Id, o)(ctx)
-		else
-			return Refine(id, intersectTypes(current, o))(ctx)
-	}
-}
+const constrainMetavariable = (id: number, other: Type.Unsolved): State<MetaContext, void> =>
+	State.Modify(ctx => {
+		const [entry] = Lookup(id)(ctx)
+		if (!entry.Solved)
+			return Solve(id, other)(ctx)[1]
+		else {
+			const current = resolveMetaVariable(Type.MkMeta(id), ctx)
+			const o = resolveMetaVariable(other, ctx)
+			// TODO - clean this up
+			// These next 2 cases are the same:
+			// The solution chain ended at an unsolved metavariable.
+			// Chain it to our current solution.
+			if (o._tag === "meta")
+				return o.Id === id ? ctx : Solve(o.Id, current)(ctx)[1]
+			else if (current._tag === "meta")
+				return Solve(current.Id, o)(ctx)[1]
+			else
+				return Refine(id, intersectTypes(current, o))(ctx)[1]
+		}
+	})
+
+
 
 // TODO - DELETE THIS FUNCTION.
 // A superior approach is to introduce a never/void type.
@@ -134,15 +137,18 @@ const typecheck = (a: Exclude<Type.Unsolved, Type.MetaVariable>, b: Exclude<Type
 	}
 }
 
-export const Constrain = (a: Type.Unsolved, b: Type.Unsolved): State<MetaContext, void> => ctx => {
-	if (a._tag === "meta")
-		return constrainMetavariable(a.Id, b)(ctx)
-	else if (b._tag === "meta")
-		return constrainMetavariable(b.Id, a)(ctx)
-	// No change to context if we don't have a metavariable to update.
-	else {
-		const error = typecheck(a, b)
-		if (Option.IsSome(error)) console.error("Type error", error.value)
-		return [undefined, ctx]
-	}
-}
+export const Constrain = (a: Type.Unsolved, b: Type.Unsolved): State<MetaContext, void> =>
+	State.Modify(ctx => {
+		if (a._tag === "meta")
+			return constrainMetavariable(a.Id, b)(ctx)[1]
+		else if (b._tag === "meta")
+			return constrainMetavariable(b.Id, a)(ctx)[1]
+		// No change to context if we don't have a metavariable to update.
+		else {
+			const error = typecheck(a, b)
+			if (Option.IsSome(error)) console.error("Type error", error.value)
+			return ctx
+		}
+	})
+
+

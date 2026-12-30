@@ -2,11 +2,12 @@ import { Option, Pipe } from "purity-seal"
 import { Array } from "./Lib/pure.ts"
 import * as N from "./Tree/AST.type.ts"
 import * as Type from "./Tree/Type.type.ts"
-import { FreshMeta, type MetaContext } from "./MetaContext.pure.ts"
+import { type Call, Constraint, FreshMeta, type MetaContext } from "./MetaContext.pure.ts"
 import { Constrain, MergeParamOrReturnNames } from "./Unify.pure.ts"
 import { State } from "./Lib/State/pure.ts"
 import { Instantiate } from "./Instantiate.pure.ts"
 
+// ************ Types ************
 type env = ReadonlyMap<string, Type.Unsolved>
 const emptyEnv: env = new Map()
 
@@ -17,9 +18,25 @@ type globalVar<MV> = Readonly<{
 export type GlobalVarUnsolved = globalVar<Type.MetaVariable>
 export type GlobalVarSolved = globalVar<never>
 
-const inferUnary = (node: N.UnaryExpression, env: env): State<MetaContext, Type.Boolean | Type.Number> =>
+// ************ Collect - Find every variable in AST. Attach to scope with constraints. ************
+
+/** Bind call-site arguments to function parameters, and record the call as a new metavariable. */
+const collect_function_call = (
+	base: N.FunctionCallBase,
+	args: Array<N.Rhs>,
+	env: env,
+): State<MetaContext, Type.Unsolved> => ctx0 => {
+	const [callee, ctx1] = collect_Expression(base, env)(ctx0)
+	// Constrain literals as narrowly as possible, and let the annotator widen.
+	const [argTypes, ctx2] = State.TraverseArray(args, arg => collect_Expression(arg, env))(ctx1)
+	const [result, ctx3] = FreshMeta(ctx2)
+	const [_, ctx4] = Constraint.Call(callee, argTypes, result)(ctx3)
+	return [result, ctx4]
+}
+
+const collect_Unary = (node: N.UnaryExpression, env: env): State<MetaContext, Type.Boolean | Type.Number> =>
 	State.Bind(
-		inferExpression(node.argument, env),
+		collect_Expression(node.argument, env),
 		(arg): State<MetaContext, Type.Boolean | Type.Number> => {
 			switch (node.operator) {
 			// Any expression is "not-able" in Lua, so we can't refine the argument.
@@ -30,12 +47,11 @@ const inferUnary = (node: N.UnaryExpression, env: env): State<MetaContext, Type.
 			case "+":
 			case "++":
 			case "--":
-				const a = Constrain(Type.Number, arg)
+				const a = Constraint.Require(arg, Type.Number)
 				return State.Map(a, () => Type.Number)
 			}
 		}
 	)
-
 
 // TODO DRY violation - AST types file BinaryOperator should depend on this.
 // Arithmetic: operands must be numeric
@@ -46,22 +62,22 @@ const arithmeticOps: ReadonlySet<N.BinaryOperator> = new Set(["+", "-", "*", "/"
 const comparisonOps: ReadonlySet<N.BinaryOperator> = new Set(["<", "<=", "==", "~=", ">=", ">"])
 const stringUnionOperand: Type.Unsolved = Type.MkUnion(Type.String, Type.Number)
 
-const inferBinary = (node: N.BinaryExpression, env: env): State<MetaContext, Type.Unsolved> =>
+const collect_Binary = (node: N.BinaryExpression, env: env): State<MetaContext, Type.Unsolved> =>
 	State.Bind(
-		inferExpression(node.left, env),
+		collect_Expression(node.left, env),
 		left => State.Bind(
-			inferExpression(node.right, env),
+			collect_Expression(node.right, env),
 			(right): State<MetaContext, Type.Unsolved> => {
 				if (comparisonOps.has(node.operator))
 					return State.Pure(Type.Boolean)
 				else if (node.operator === "..") {
-					const l = Constrain(stringUnionOperand, left)
-					const r = Constrain(stringUnionOperand, right)
+					const l = Constraint.Require(left, stringUnionOperand)
+					const r = Constraint.Require(right, stringUnionOperand)
 					return State.Bind(l, () => State.Map(r, () => Type.String))
 				}
 				else if (arithmeticOps.has(node.operator)) {
-					const l = Constrain(left, Type.Number)
-					const r = Constrain(right, Type.Number)
+					const l = Constraint.Require(left, Type.Number)
+					const r = Constraint.Require(right, Type.Number)
 					return State.Bind(l, () => State.Map(r, () => Type.Number))
 				}
 				else
@@ -70,7 +86,7 @@ const inferBinary = (node: N.BinaryExpression, env: env): State<MetaContext, Typ
 		)
 	)
 
-const tableConstructorExpression = (
+const collect_Table_Constructor = (
 	node: N.TableConstructorExpression,
 	env: env,
 ): State<MetaContext, Type.Unsolved> => (ctx): [Type.Unsolved, MetaContext] => {
@@ -81,7 +97,7 @@ const tableConstructorExpression = (
 		switch (x.type) {
 			case "TableKey": {
 				if (x.key.type === "UnaryExpression") {
-					const [type, next] = inferUnary(x.key, env)(ctx)
+					const [type, next] = collect_Unary(x.key, env)(ctx)
 					ctx = next
 					// We don't know the field name, only the type of name.
 					return Option.None()
@@ -96,13 +112,13 @@ const tableConstructorExpression = (
 						case "VarargLiteral": throw new Error("Unexpected VarArg in table key")
 						}
 					})()
-					const [type, next] = inferExpression(x.value, env)(ctx)
+					const [type, next] = collect_Expression(x.value, env)(ctx)
 					ctx = next
 					return Option.Some({ Name: name, Type: type })
 				}
 			}
 			case "TableKeyString": {
-				const [type, next] = inferExpression(x.value, env)(ctx)
+				const [type, next] = collect_Expression(x.value, env)(ctx)
 				ctx = next
 				return Option.Some({ Name: x.key.name, Type: type })
 			}
@@ -115,7 +131,7 @@ const tableConstructorExpression = (
 		.filter(x => x.type === "TableValue")
 		// MkUnion
 		.map(x => {
-			const [type, next] = inferExpression(x.value, env)(ctx)
+			const [type, next] = collect_Expression(x.value, env)(ctx)
 			ctx = next
 			return type
 		})
@@ -137,16 +153,16 @@ const literalToType = (node: N.Literal): Type.Literal | Type.Nil => {
 	}
 }
 
-// TODO - should all the 'infer' functions be collapsed into one recursive function?
+// TODO - should all the 'collect' functions be collapsed into one recursive function?
 // This already handles state, which statements should update.
 /** Expressions return a value, so can form the RHS of assignments. */
-const inferExpression = (node: N.Node, env: env): State<MetaContext, Type.Unsolved> => {
+const collect_Expression = (node: N.Node, env: env): State<MetaContext, Type.Unsolved> => {
 	switch (node.type) {
 	// ************ Function Call ************
 	case "CallExpression":// lhs1, lhs2 = f(), (function() end)()
-		return inferFunctionCall_throws(node.base, node.arguments, env)
+		return collect_function_call(node.base, node.arguments, env)
 	case "StringCallExpression":// lhs = f"x"
-		return inferFunctionCall_throws(node.base, [node.argument], env)
+		return collect_function_call(node.base, [node.argument], env)
 	// ************ Literal ************
 	// lhs1, lhs2 = true, 123, nil, "x", ...
 	case "BooleanLiteral":
@@ -157,9 +173,9 @@ const inferExpression = (node: N.Node, env: env): State<MetaContext, Type.Unsolv
 		return State.Pure(literalToType(node))
 	// ************ Other ************
 	case "BinaryExpression":// lhs = x + y
-		return inferBinary(node, env)
+		return collect_Binary(node, env)
 	case "FunctionDeclaration":// lhs = function() end
-		return inferFunctionDec(node, env)
+		return collect_Func_Declaration(node, env)
 	case "Identifier":// lhs = b
 		return State.Pure(env.get(node.name) ?? Type.Unknown)
 	case "IndexExpression":// lhs = t[i]
@@ -169,9 +185,9 @@ const inferExpression = (node: N.Node, env: env): State<MetaContext, Type.Unsolv
 	case "MemberExpression":// lhs = t.x
 		throw new Error("TODO MemberExpression")
 	case "TableConstructorExpression":// lhs = {}
-		return tableConstructorExpression(node, env)
+		return collect_Table_Constructor(node, env)
 	case "UnaryExpression":// lhs = -x
-		return inferUnary(node, env)
+		return collect_Unary(node, env)
 	// These fields should only appear inside tables, not RHS
 	// We still need to handle them somewhere, but they can't contribute
 	// to inferred values, only metavariable type information.
@@ -206,7 +222,28 @@ const inferExpression = (node: N.Node, env: env): State<MetaContext, Type.Unsolv
 	}
 }
 
-const inferBody = (
+const collect_Func_Declaration = (
+	node: N.FunctionDeclaration,
+	env: env,
+): State<MetaContext, Type.Function<Type.MetaVariable>> => ctx => {
+	const params: Type.FuncParam<Type.MetaVariable>[] = []
+	let scope: env = env
+	let hasVararg = false
+
+	for (const p of node.parameters) {
+		if (p.type === "VarargLiteral") { hasVararg = true; continue }
+		// Each parameter starts as a fresh metavariable; body usage solves it.
+		const [meta, next] = FreshMeta(ctx)
+		ctx = next
+		scope = new Map([...scope, [p.name, meta]])
+		params.push({ Name: p.name, Type: meta })
+	}
+
+	const [returns, next] = collect_Func_Body(node.body, scope)(ctx)
+	return [Type.MkFunc(params, returns, hasVararg), next]
+}
+
+const collect_Func_Body = (
 	body: Array<N.Node>,
 	env: env,
 ): State<MetaContext, Array<Type.FuncReturn<Type.MetaVariable>>> => ctx => {
@@ -221,7 +258,7 @@ const inferBody = (
 				if (variable.type !== "Identifier") continue
 
 				const [type, next] = Pipe(
-					init !== undefined ? inferExpression(init, scope) : State.Pure<MetaContext, Type.Unsolved>(Type.Nil),
+					init !== undefined ? collect_Expression(init, scope) : State.Pure<MetaContext, Type.Unsolved>(Type.Nil),
 					f => f(ctx),
 				)
 				ctx = next
@@ -230,7 +267,7 @@ const inferBody = (
 		} else if (stmt.type === "ReturnStatement") {
 			const rs: Type.FuncReturn<Type.MetaVariable>[] = []
 			for (const arg of stmt.arguments) {
-				const [type, next] = inferExpression(arg, scope)(ctx)
+				const [type, next] = collect_Expression(arg, scope)(ctx)
 				ctx = next
 				rs.push(arg.type === "Identifier" ? { Type: type, Name: arg.name } : { Type: type })
 			}
@@ -263,92 +300,14 @@ const inferBody = (
 	}
 
 	// A no-return function implicitly returns Unit.
-	const retn = Option.DefaultLazy(returns, (): Array<Type.FuncReturn<Type.MetaVariable>> => [{ Type: Type.Nil }])
+	const retn = Option.DefaultLazy(
+		returns,
+		(): Array<Type.FuncReturn<Type.MetaVariable>> => [{ Type: Type.Nil }],
+	)
 	return [retn, ctx]
 }
 
-/** There are multiple syntaxes for calling a function. We project from each one. */
-const resolveCallee = (
-	base: N.FunctionCallBase,
-	env: env,
-): State<MetaContext, Type.Unsolved> => (
-	ctx: MetaContext,
-) => {
-	switch (base.type) {
-	case "FunctionDeclaration":// (function() end)()
-		return inferFunctionDec(base, env)(ctx)
-	case "Identifier":// f()
-		const identifier = env.get(base.name)
-		// TODO - what if a function is defined later in the file, but called from a function body?
-		// If this fails, we need a "collect identifiers" pass for each scope before running inference.
-		if (identifier === undefined)
-			throw new Error("Call to missing function " + base.name + " it's probably defined later.")
-		else
-			// It's possible the identifier is for a function not yet known.
-			// Maybe `Function<MetaVariable>` is a better return type than Unsolved.
-			return [identifier, ctx]
-	case "CallExpression":// factory()()
-		return resolveCallee(base.base, env)(ctx)
-	case "StringCallExpression":// f"hello"()
-		return resolveCallee(base.base, env)(ctx)
-	case "IndexExpression":// obj["method"]()
-		throw new Error("TODO IndexExpression")
-	case "MemberExpression":// obj.method()
-		throw new Error("TODO MemberExpression")
-	}
-}
-
-/** Bind call-site arguments to function parameters, apply constraints, and infer return. */
-const inferFunctionCall_throws = (
-	base: N.FunctionCallBase,
-	args: Array<N.Rhs>,
-	env: env,
-): State<MetaContext, Type.Unsolved> => ctx0 => {
-	// This the Instantiation part of Solve-and-Generalize.
-	const [fn, ctx1] = State.Bind(resolveCallee(base, env), Instantiate)(ctx0)
-	if (fn._tag !== "function")
-		throw new Error("Callee isn't a function: " + fn._tag)
-
-	// Bind parameters. Infer literals as narrowly as possible, and let the annotator widen.
-	const [argTypes, ctx2]: [Type.Unsolved[], MetaContext] = State.TraverseArray(
-		args,
-		arg => inferExpression(arg, env),
-	)(ctx1)
-
-	// Apply constraints to parameters.
-	// Arguments may be optional, in which case Lua defaults them to 'nil'.
-	// It's fine to mutate `fn` here because the instantiation step copies it.
-	const [_, ctx3] = State.TraverseArray(
-		fn.Params,
-		(p, i) => Constrain(p.Type, argTypes[i] ?? Type.Nil),
-	)(ctx2)
-
-	const returnType = Type.MkUnion(...fn.Returns.map(x => x.Type))
-	return [returnType, ctx3]
-}
-
-const inferFunctionDec = (
-	node: N.FunctionDeclaration,
-	env: env,
-): State<MetaContext, Type.Function<Type.MetaVariable>> => ctx => {
-	const params: Type.FuncParam<Type.MetaVariable>[] = []
-	let scope: env = env
-	let hasVararg = false
-
-	for (const p of node.parameters) {
-		if (p.type === "VarargLiteral") { hasVararg = true; continue }
-		// Each parameter starts as a fresh metavariable; body usage solves it.
-		const [meta, next] = FreshMeta(ctx)
-		ctx = next
-		scope = new Map([...scope, [p.name, meta]])
-		params.push({ Name: p.name, Type: meta })
-	}
-
-	const [returns, next] = inferBody(node.body, scope)(ctx)
-	return [Type.MkFunc(params, returns, hasVararg), next]
-}
-
-const inferFile = (nodes: Array<N.Node>): State<MetaContext, Array<GlobalVarUnsolved>> => ctx => {
+export const Collect_File = (nodes: Array<N.Node>): State<MetaContext, Array<GlobalVarUnsolved>> => ctx => {
 	const globals: GlobalVarUnsolved[] = []
 	// Local scope needed for type constraints involving local functions/values
 	let scope: env = emptyEnv
@@ -363,7 +322,7 @@ const inferFile = (nodes: Array<N.Node>): State<MetaContext, Array<GlobalVarUnso
 
 				const [type, next] = Pipe(
 					init !== undefined
-						? inferExpression(init, scope)
+						? collect_Expression(init, scope)
 						: State.Pure<MetaContext, Type.Unsolved>(Type.Nil),
 					f => f(ctx),
 				)
@@ -379,7 +338,7 @@ const inferFile = (nodes: Array<N.Node>): State<MetaContext, Array<GlobalVarUnso
 
 				const [type, next] = Pipe(
 					init !== undefined
-						? inferExpression(init, scope)
+						? collect_Expression(init, scope)
 						: State.Pure<MetaContext, Type.Unsolved>(Type.Nil),
 					f => f(ctx),
 				)
@@ -389,7 +348,7 @@ const inferFile = (nodes: Array<N.Node>): State<MetaContext, Array<GlobalVarUnso
 			break
 		case "FunctionDeclaration": {
 			if (node.isLocal || node.identifier === null) break
-			const [type, next] = inferFunctionDec(node, scope)(ctx)
+			const [type, next] = collect_Func_Declaration(node, scope)(ctx)
 			ctx = next
 			scope = new Map([...scope, [node.identifier.name, type]])
 			globals.push({ Name: node.identifier.name, Type: type })
@@ -401,7 +360,29 @@ const inferFile = (nodes: Array<N.Node>): State<MetaContext, Array<GlobalVarUnso
 	return [globals, ctx]
 }
 
-export const InferFiles = (
-	files: Array<Array<N.Node>>,
-): State<MetaContext, Array<Array<GlobalVarUnsolved>>> =>
-	State.TraverseArray(files, inferFile)
+// ************ Solve ************
+const solveFunctionCall_throws = (call: Call): State<MetaContext, void> => ctx0 => {
+	const [fn, ctx1] = Instantiate(call.Callee)(ctx0)
+	if (fn._tag !== "function")
+		throw new Error("Callee isn't a function: " + fn._tag)
+
+	// Apply constraints to parameters.
+	// Arguments may be optional, in which case Lua defaults them to 'nil'.
+	const [_, ctx2] = State.TraverseArray(
+		fn.Params,
+		(p, i) => Constrain(p.Type, call.Args[i] ?? Type.Nil),
+	)(ctx1)
+	return Constrain(call.Result, Type.MkUnion(...fn.Returns.map(x => x.Type)))(ctx2)
+}
+
+const solveConstraint = (c: Constraint): State<MetaContext, void> => {
+	switch (c._tag) {
+	case "call": return solveFunctionCall_throws(c)
+	case "require": return Constrain(c.Type, c.Requirement)
+	}
+}
+
+export const Solve_Constraints: State<MetaContext, void> = ctx => Pipe(
+	State.TraverseArray(ctx.Constraints, solveConstraint),
+	a => State.Map(a, () => undefined)(ctx),
+)

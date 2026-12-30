@@ -8,12 +8,8 @@
 ```fs
 LuaSourceFiles// string[][]
 |> Array.Map ParseOrThrow// AST[]
-// Find every variable, with corresponding scope and assignments.
 |> Collect// Unsolved[] & Constraint State
-// Intersect all constraints for a given variable.
-// Union all assignments to solve for each variable's type.
-// Instantiate each generic function at its call sites. Constrain the copy with call site information. We may learn more about a function after instantiating it, which should propagate to call sites.
-|> Constrain * Infer * Solve// Solved[]
+|> Infer = Constrain >> Solve >> Generalize >> Zonk
 |> Array.Filter(HasExports)
 // Format solved AST into LuaLS type annotations.
 |> Array.Map(AnnotateFile)// string[][]
