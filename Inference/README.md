@@ -6,10 +6,16 @@
 
 ## Type Inference Pipeline
 ```fs
+// TODO DRY - move this pipeline into a top level file.
+// An entry point should basically read like this, but in TypeScript.
+// Currently `Annotate` does this, but it doesn't read as clearly.
 LuaSourceFiles// string[][]
 |> Array.Map ParseOrThrow// AST[]
-|> Collect// Unsolved[] & Constraint State
-|> Infer = Constrain >> Solve >> Generalize >> Zonk
+|> Infer =
+	Collect// Unsolved metavariables & Constraint State
+	>> Solve// Solved metavariables
+	>> Generalize// Name generics
+	>> Zonk// Replace metavariables with concrete types
 |> Array.Filter(HasExports)
 // Format solved AST into LuaLS type annotations.
 |> Array.Map(AnnotateFile)// string[][]
