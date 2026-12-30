@@ -27,3 +27,10 @@ end
 
 local id = function(a) return a end
 function Closure_Nested(a) return id(a) end
+
+Closure_Captured_Var = nil
+local sideEffect = function(a)
+	Closure_Captured_Var = a
+end
+sideEffect(5)
+sideEffect("hello")

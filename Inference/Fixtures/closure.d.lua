@@ -26,3 +26,6 @@ function Closure_Add_One_Local_Redefined(a) end
 ---@return A
 ---@nodiscard
 function Closure_Nested(a) end
+
+---@type nil|number|string
+Closure_Captured_Var = nil

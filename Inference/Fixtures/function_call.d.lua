@@ -1,8 +1,5 @@
 ---@meta
 
--- ---@type nil|number|string
--- Global_Captured_Var = nil
---
 ---@type string
 Fn_Call_Str_From_Num = nil
 

@@ -4,14 +4,6 @@
 -- CallExpression: factory()() or IIFE
 -- StringCallExpression: f"hello"
 
--- TODO keeping local so tests pass - closure should constrain type
-local Global_Captured_Var = nil
-local sideEffect = function(a)
-	Global_Captured_Var = a
-end
-sideEffect(5)
-sideEffect("hello")
-
 local fooStrUnion = function(a) return "$"..a end
 local id = function(a) return a end
 
