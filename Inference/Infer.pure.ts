@@ -5,6 +5,7 @@ import * as Type from "./Tree/Type.type.ts"
 import { FreshMeta, type MetaContext } from "./MetaContext.pure.ts"
 import { Constrain, MergeParamOrReturnNames } from "./Unify.pure.ts"
 import { State } from "./Lib/State/pure.ts"
+import { Instantiate } from "./Instantiate.pure.ts"
 
 type env = ReadonlyMap<string, Type.Unsolved>
 const emptyEnv: env = new Map()
@@ -158,7 +159,7 @@ const inferExpression = (node: N.Node, env: env): State<MetaContext, Type.Unsolv
 	case "BinaryExpression":// lhs = x + y
 		return inferBinary(node, env)
 	case "FunctionDeclaration":// lhs = function() end
-		return inferFunctionDec(node)
+		return inferFunctionDec(node, env)
 	case "Identifier":// lhs = b
 		return State.Pure(env.get(node.name) ?? Type.Unknown)
 	case "IndexExpression":// lhs = t[i]
@@ -270,7 +271,7 @@ const inferBody = (
 const resolveCallee = (base: N.FunctionCallBase, env: env): State<MetaContext, Type.Function<Type.MetaVariable>> => ctx => {
 	switch (base.type) {
 	case "FunctionDeclaration":// (function() end)()
-		return inferFunctionDec(base)(ctx)
+		return inferFunctionDec(base, env)(ctx)
 	case "Identifier":// f()
 		const identifier = env.get(base.name)
 		// TODO - what if a function is defined later in the file, but called from a function body?
@@ -293,7 +294,9 @@ const resolveCallee = (base: N.FunctionCallBase, env: env): State<MetaContext, T
 
 /** Bind call-site arguments to function parameters, apply constraints, and infer return. */
 const inferFunctionCall = (base: N.FunctionCallBase, args: Array<N.Rhs>, env: env): State<MetaContext, Type.Unsolved> => ctx => {
-	let [fn, next] = resolveCallee(base, env)(ctx)
+	// This the Instantiation part of Solve-and-Generalize.
+	const callee = State.Bind(resolveCallee(base, env), Instantiate)
+	let [fn, next] = callee(ctx)
 
 	const argTypes: Type.Unsolved[] = []
 	for (const arg of args) {
@@ -302,24 +305,25 @@ const inferFunctionCall = (base: N.FunctionCallBase, args: Array<N.Rhs>, env: en
 		// This may be a literal. Infer as narrowly as possible, and let the annotator widen.
 		argTypes.push(t)
 	}
-	// TODO - Commented this out because it's wrong. We want BoundVariables
-	// instead of over-constraining a meta-variable from function calls.
-	// i.e. `unknown -> unknown` is a better failure mode than overly constraining.
-	//
+
 	// Arguments may be optional, in which case Lua defaults them to 'nil'.
-	// fn.Params.forEach((p, pi) => {
-	// 	const argType = pi < argTypes.length ? argTypes[pi]! : Type.Nil
-	// 	const [_, cNext] = Constrain(p.Type, argType)(next)
-	// 	next = cNext
-	// })
+	// It's fine to mutate `fn` here because the instantiation step copies it.
+	fn.Params.forEach((p, pi) => {
+		const argType = pi < argTypes.length ? argTypes[pi]! : Type.Nil
+		const [_, cNext] = Constrain(p.Type, argType)(next)
+		next = cNext
+	})
 
 	const returnType = Type.MkUnion(...fn.Returns.map(x => x.Type))
 	return [returnType, next]
 }
 
-const inferFunctionDec = (node: N.FunctionDeclaration): State<MetaContext, Type.Function<Type.MetaVariable>> => ctx => {
+const inferFunctionDec = (
+	node: N.FunctionDeclaration,
+	env: env,
+): State<MetaContext, Type.Function<Type.MetaVariable>> => ctx => {
 	const params: Type.FuncParam<Type.MetaVariable>[] = []
-	let scope: env = emptyEnv
+	let scope: env = env
 	let hasVararg = false
 
 	for (const p of node.parameters) {
@@ -349,7 +353,9 @@ const inferFile = (nodes: Array<N.Node>): State<MetaContext, Array<GlobalVarUnso
 				if (variable.type !== "Identifier") continue
 
 				const [type, next] = Pipe(
-					init !== undefined ? inferExpression(init, scope) : State.Pure<MetaContext, Type.Unsolved>(Type.Nil),
+					init !== undefined
+						? inferExpression(init, scope)
+						: State.Pure<MetaContext, Type.Unsolved>(Type.Nil),
 					f => f(ctx),
 				)
 				ctx = next
@@ -363,7 +369,9 @@ const inferFile = (nodes: Array<N.Node>): State<MetaContext, Array<GlobalVarUnso
 				if (variable.type !== "Identifier") continue
 
 				const [type, next] = Pipe(
-					init !== undefined ? inferExpression(init, scope) : State.Pure<MetaContext, Type.Unsolved>(Type.Nil),
+					init !== undefined
+						? inferExpression(init, scope)
+						: State.Pure<MetaContext, Type.Unsolved>(Type.Nil),
 					f => f(ctx),
 				)
 				ctx = next
@@ -372,7 +380,7 @@ const inferFile = (nodes: Array<N.Node>): State<MetaContext, Array<GlobalVarUnso
 			break
 		case "FunctionDeclaration": {
 			if (node.isLocal || node.identifier === null) break
-			const [type, next] = inferFunctionDec(node)(ctx)
+			const [type, next] = inferFunctionDec(node, scope)(ctx)
 			ctx = next
 			scope = new Map([...scope, [node.identifier.name, type]])
 			globals.push({ Name: node.identifier.name, Type: type })

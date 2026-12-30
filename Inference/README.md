@@ -1,7 +1,7 @@
 ## Type Inference Pipeline
 - Collect - Find every variable, with corresponding scope and assignments.
 - Requirements - Intersect all constraints for a given variable. ex. `x + 1` needs `x` to be a number.
-- Solve & Generalize - Union all assignments to solve for each variable's type. Instantiate each generic function at its call sites. This part is tricky, because we might learn more about a function after instantiating it.
+- Solve & Generalize - Union all assignments to solve for each variable's type. Instantiate each generic function at its call sites. Constrain the copy with call site information. We may learn more about a function after instantiating it, which should propagate to call sites.
 - Annotate - Format solved AST into LuaLS type annotations.
 
 ## AST

@@ -17,12 +17,10 @@ export const AnnotateFiles = (files: Array<Array<N.Node>>): Option<string>[] => 
 
 	return Pipe(
 		globalsPerFile,
-		Array.Map(gs => {
-			const mapToBoundVars = Generalize(gs, ctx)
-			return Array.Map(gs, (g: GlobalVarUnsolved): GlobalVarSolved =>
-				({ Name: g.Name, Type: Zonk(g.Type, ctx, mapToBoundVars) })
-			)
-		}),
+		Array.Map(Array.Map((g: GlobalVarUnsolved): GlobalVarSolved => ({
+			Name: g.Name,
+			Type: Zonk(g.Type, ctx, Generalize(g, ctx)),
+		}))),
 		Array.Map((globals): Option<string> => globals.length === 0
 			? Option.None()
 			: Option.Some("---@meta\n\n" + globals.map(annotateGlobal).join("\n\n") + "\n"),
