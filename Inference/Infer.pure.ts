@@ -303,31 +303,28 @@ const inferFunctionCall_throws = (
 	base: N.FunctionCallBase,
 	args: Array<N.Rhs>,
 	env: env,
-): State<MetaContext, Type.Unsolved> => ctx => {
+): State<MetaContext, Type.Unsolved> => ctx0 => {
 	// This the Instantiation part of Solve-and-Generalize.
-	const callee = State.Bind(resolveCallee(base, env), Instantiate)
-	let [fn, next] = callee(ctx)
+	const [fn, ctx1] = State.Bind(resolveCallee(base, env), Instantiate)(ctx0)
 	if (fn._tag !== "function")
 		throw new Error("Callee isn't a function: " + fn._tag)
 
-	const argTypes: Type.Unsolved[] = []
-	for (const arg of args) {
-		const [t, cNext] = inferExpression(arg, env)(next)
-		next = cNext
-		// This may be a literal. Infer as narrowly as possible, and let the annotator widen.
-		argTypes.push(t)
-	}
+	// Bind parameters. Infer literals as narrowly as possible, and let the annotator widen.
+	const [argTypes, ctx2]: [Type.Unsolved[], MetaContext] = State.TraverseArray(
+		args,
+		arg => inferExpression(arg, env),
+	)(ctx1)
 
+	// Apply constraints to parameters.
 	// Arguments may be optional, in which case Lua defaults them to 'nil'.
 	// It's fine to mutate `fn` here because the instantiation step copies it.
-	fn.Params.forEach((p, pi) => {
-		const argType = pi < argTypes.length ? argTypes[pi]! : Type.Nil
-		const [_, cNext] = Constrain(p.Type, argType)(next)
-		next = cNext
-	})
+	const [_, ctx3] = State.TraverseArray(
+		fn.Params,
+		(p, i) => Constrain(p.Type, argTypes[i] ?? Type.Nil),
+	)(ctx2)
 
 	const returnType = Type.MkUnion(...fn.Returns.map(x => x.Type))
-	return [returnType, next]
+	return [returnType, ctx3]
 }
 
 const inferFunctionDec = (
@@ -406,12 +403,5 @@ const inferFile = (nodes: Array<N.Node>): State<MetaContext, Array<GlobalVarUnso
 
 export const InferFiles = (
 	files: Array<Array<N.Node>>,
-): State<MetaContext, Array<Array<GlobalVarUnsolved>>> => ctx => {
-	const perFile: Array<GlobalVarUnsolved>[] = []
-	for (const nodes of files) {
-		const [globals, next] = inferFile(nodes)(ctx)
-		ctx = next
-		perFile.push(globals)
-	}
-	return [perFile, ctx]
-}
+): State<MetaContext, Array<Array<GlobalVarUnsolved>>> =>
+	State.TraverseArray(files, inferFile)

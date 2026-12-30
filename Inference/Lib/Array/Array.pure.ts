@@ -2,7 +2,7 @@ import { CurryRev } from "purity-seal"
 import { Option } from "purity-seal"
 
 export type Array<A> = globalThis.ReadonlyArray<A>
-export type ArrayMut<A> = globalThis.Array<A>// equivalent to A[]
+export type Mut<A> = globalThis.Array<A>// equivalent to A[]
 export type NonEmpty<A> = readonly [A, ...A[]]
 export type NonEmptyMut<A> = [A, ...A[]]
 
