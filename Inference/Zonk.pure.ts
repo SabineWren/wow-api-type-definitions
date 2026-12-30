@@ -8,6 +8,7 @@ export const ApplySolutions = (t: Type.Unsolved, ctx: MetaContext): Type.Unsolve
 		return entry.Solved ? ApplySolutions(entry.Type, ctx) : mv
 	})
 
+/** Final zonking pass. If still unsolved, the type is unknown. */
 export const Zonk = (
 	t: Type.Unsolved,
 	ctx: MetaContext,

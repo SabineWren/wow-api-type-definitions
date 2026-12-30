@@ -4,12 +4,12 @@ import { Lookup, Refine, Solve, type MetaContext } from "./MetaContext.pure.ts"
 import { type State } from "./Lib/State/pure.ts"
 
 // Follow metavariable chain until unsolved or concrete type
-export const ResolveMetaVariable = (t: Type.Unsolved, ctx: MetaContext): Type.Unsolved => {
+const resolveMetaVariable = (t: Type.Unsolved, ctx: MetaContext): Type.Unsolved => {
 	if (t._tag !== "meta")
 		return t
 	else {
 		const [entry] = Lookup(t.Id)(ctx)
-		return entry.Solved ? ResolveMetaVariable(entry.Type, ctx) : t
+		return entry.Solved ? resolveMetaVariable(entry.Type, ctx) : t
 	}
 }
 
@@ -92,8 +92,8 @@ const constrainMetavariable = (id: number, other: Type.Unsolved): State<MetaCont
 	if (!entry.Solved)
 		return Solve(id, other)(ctx)
 	else {
-		const current = ResolveMetaVariable(Type.MkMeta(id), ctx)
-		const o = ResolveMetaVariable(other, ctx)
+		const current = resolveMetaVariable(Type.MkMeta(id), ctx)
+		const o = resolveMetaVariable(other, ctx)
 		// TODO - clean this up
 		// These next 2 cases are the same:
 		// The solution chain ended at an unsolved metavariable.
