@@ -17,7 +17,7 @@ function Closure_Add_One_Transitive_2(a) end
 function Closure_Add_One_Shadowed(a) end
 
 ---@param a number
----@return number a
+---@return number
 ---@nodiscard
 function Closure_Add_One_Local_Redefined(a) end
 

@@ -144,9 +144,9 @@ const inferExpression = (node: N.Node, env: env): State<MetaContext, Type.Unsolv
 	switch (node.type) {
 	// ************ Function Call ************
 	case "CallExpression":// lhs1, lhs2 = f(), (function() end)()
-		return inferFunctionCall(node.base, node.arguments, env)
+		return inferFunctionCall_throws(node.base, node.arguments, env)
 	case "StringCallExpression":// lhs = f"x"
-		return inferFunctionCall(node.base, [node.argument], env)
+		return inferFunctionCall_throws(node.base, [node.argument], env)
 	// ************ Literal ************
 	// lhs1, lhs2 = true, 123, nil, "x", ...
 	case "BooleanLiteral":
@@ -268,7 +268,12 @@ const inferBody = (
 }
 
 /** There are multiple syntaxes for calling a function. We project from each one. */
-const resolveCallee = (base: N.FunctionCallBase, env: env): State<MetaContext, Type.Function<Type.MetaVariable>> => ctx => {
+const resolveCallee = (
+	base: N.FunctionCallBase,
+	env: env,
+): State<MetaContext, Type.Unsolved> => (
+	ctx: MetaContext,
+) => {
 	switch (base.type) {
 	case "FunctionDeclaration":// (function() end)()
 		return inferFunctionDec(base, env)(ctx)
@@ -278,9 +283,10 @@ const resolveCallee = (base: N.FunctionCallBase, env: env): State<MetaContext, T
 		// If this fails, we need a "collect identifiers" pass for each scope before running inference.
 		if (identifier === undefined)
 			throw new Error("Call to missing function " + base.name + " it's probably defined later.")
-		else if (identifier._tag !== "function")
-			throw new Error("Identifier isn't a function. We might need to resolve recursively.")
-		return [identifier, ctx]
+		else
+			// It's possible the identifier is for a function not yet known.
+			// Maybe `Function<MetaVariable>` is a better return type than Unsolved.
+			return [identifier, ctx]
 	case "CallExpression":// factory()()
 		return resolveCallee(base.base, env)(ctx)
 	case "StringCallExpression":// f"hello"()
@@ -293,10 +299,16 @@ const resolveCallee = (base: N.FunctionCallBase, env: env): State<MetaContext, T
 }
 
 /** Bind call-site arguments to function parameters, apply constraints, and infer return. */
-const inferFunctionCall = (base: N.FunctionCallBase, args: Array<N.Rhs>, env: env): State<MetaContext, Type.Unsolved> => ctx => {
+const inferFunctionCall_throws = (
+	base: N.FunctionCallBase,
+	args: Array<N.Rhs>,
+	env: env,
+): State<MetaContext, Type.Unsolved> => ctx => {
 	// This the Instantiation part of Solve-and-Generalize.
 	const callee = State.Bind(resolveCallee(base, env), Instantiate)
 	let [fn, next] = callee(ctx)
+	if (fn._tag !== "function")
+		throw new Error("Callee isn't a function: " + fn._tag)
 
 	const argTypes: Type.Unsolved[] = []
 	for (const arg of args) {

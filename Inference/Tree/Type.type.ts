@@ -1,4 +1,4 @@
-import type { Array } from "purity-seal"
+import { type Array, Pipe } from "purity-seal"
 import { Intern } from "./Intern.pure.ts"
 
 declare const boundVariableSymbol: unique symbol
@@ -146,4 +146,63 @@ export const MkUnion = <MV extends never | MetaVariable>(...types: Array<TypeTer
 	return union.size === 1
 		? union.values().next().value!
 		: Intern({ _tag: "union", Members: union })
+}
+
+// ************ Functor ************
+export const Map = <
+	A extends never | MetaVariable,
+	B extends never | MetaVariable,
+>(t: TypeTerm<A>, f: (a: A) => B): TypeTerm<B> =>
+	// This is a bit surprising, but valid for current constraints.
+	// It's not unique - `map = bind` for Identity and Proxy in Haskell.
+	Bind(t, f)
+
+// ************ Monad ************
+export const Bind = <
+	A extends never | MetaVariable,
+	B extends never | MetaVariable,
+>(t: TypeTerm<A>, f: (a: A) => TypeTerm<B>): TypeTerm<B> => {
+	switch (t._tag) {
+	case "meta":
+		return f(t)
+	case "table":
+		return MkTable(
+			t.Fields.map(x => ({ Name: x.Name, Type: Bind(x.Type, f) })),
+			t.ArrayElement === undefined ? undefined : Bind(t.ArrayElement, f),
+		)
+	case "function":
+		return MkFunc(
+			t.Params.map(p => ({ Name: p.Name, Type: Bind(p.Type, f) })),
+			t.Returns.map(r => ({ Name: r.Name, Type: Bind(r.Type, f) })),
+			t.HasVararg,
+		)
+	case "union":
+		return MkUnion(...t.Members.values().map(m => Bind(m, f)))
+	default:
+		return t
+	}
+}
+
+/** Every distinct metavariable in a type, in the order they appear. */
+export const GetMetaVariables = (t: Unsolved): Array<MetaVariable> => Pipe(
+	to_array_rec(t),
+	xs => new Set(xs.values()),
+	xs => globalThis.Array.from(xs),
+)
+const to_array_rec = (t: Unsolved): Array<MetaVariable> => {
+	switch (t._tag) {
+	case "meta":
+		return [t]
+	case "table":
+		return [
+			...t.Fields.flatMap(f => to_array_rec(f.Type)),
+			...(t.ArrayElement !== undefined ? to_array_rec(t.ArrayElement) : []),
+		]
+	case "function":
+		return [...t.Params, ...t.Returns].flatMap(x => to_array_rec(x.Type))
+	case "union":
+		return [...t.Members].flatMap(to_array_rec)
+	default:
+		return []
+	}
 }

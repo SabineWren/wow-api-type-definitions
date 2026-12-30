@@ -13,7 +13,7 @@ export type MetaContext = Readonly<{
 export const Empty: MetaContext = { Entries: new Map(), NextId: 0 }
 
 // perf - should probably make a mutable version of this
-export const FreshMeta: State<MetaContext, Type.Unsolved> = ctx => {
+export const FreshMeta: State<MetaContext, Type.MetaVariable> = ctx => {
 	const id = ctx.NextId
 	const entries = new Map([
 		...ctx.Entries,
