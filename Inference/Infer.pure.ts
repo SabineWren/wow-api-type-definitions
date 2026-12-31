@@ -11,6 +11,7 @@ import { Instantiate } from "./Instantiate.pure.ts"
 type env = ReadonlyMap<string, Type.Unsolved>
 const emptyEnv: env = new Map()
 
+type returns = Array<Type.FuncReturn<Type.MetaVariable>>
 type globalVar<MV> = Readonly<{
 	Name: string
 	Type: Type.TypeTerm<MV>
@@ -57,7 +58,7 @@ const collect_Unary = (node: N.UnaryExpression, env: env): State<MetaContext, Ty
 // Arithmetic: operands must be numeric
 // Comparison: output is boolean
 // string union (..) implicit conversion with type signature:
-// (string | number) -> (string | number) -> string
+// (number | string) -> (number | string) -> string
 const arithmeticOps: ReadonlySet<N.BinaryOperator> = new Set(["+", "-", "*", "/"])
 const comparisonOps: ReadonlySet<N.BinaryOperator> = new Set(["<", "<=", "==", "~=", ">=", ">"])
 const stringUnionOperand: Type.Unsolved = Type.MkUnion(Type.String, Type.Number)
@@ -246,9 +247,38 @@ const collect_Func_Declaration = (
 const collect_Func_Body = (
 	body: Array<N.Node>,
 	env: env,
-): State<MetaContext, Array<Type.FuncReturn<Type.MetaVariable>>> => ctx => {
+): State<MetaContext, returns> => State.Map(
+	collect_Block_rec(body, env),
+	explicit_returns => {
+		// A no-return function implicitly returns Unit.
+		const as = has_explicit_return_rec(body)
+			? explicit_returns
+			// TODO Array.Append
+			: [...explicit_returns, [{ Type: Type.Nil }]]
+
+		// We need to collapse all return statements into a single union.
+		// There's probably a more elegant way to do this.
+		// I tried a rank 1 reduction, but it allocates more unions.
+		const len = Math.max(...as.map(row => row.length))
+		return globalThis.Array.from({ length: len }, (_, ci) => ({
+			Name: as
+				.map(row => row[ci]?.Name)
+				// Reducer only allocates if both values are named.
+				.reduce((a, b) => MergeParamOrReturnNames(a, b)),
+			Type: Type.MkUnion(
+				...as.map(row => row[ci]?.Type ?? Type.Nil)
+			),
+		}))
+	},
+)
+
+/** Lua allows multiple return statements, which may return different types. */
+const collect_Block_rec = (
+	body: Array<N.Node>,
+	env: env,
+): State<MetaContext, Array<returns>> => ctx => {
 	let scope = env
-	let returns = Option.None<Array<Type.FuncReturn<Type.MetaVariable>>>()
+	const all: returns[] = []
 
 	for (const stmt of body) {
 		if (stmt.type === "LocalStatement") {
@@ -264,6 +294,18 @@ const collect_Func_Body = (
 				ctx = next
 				scope = new Map([...scope, [variable.name, type]])
 			}
+		} else if (stmt.type === "FunctionDeclaration" && stmt.isLocal && stmt.identifier !== null) {
+			const [type, next] = collect_Func_Declaration(stmt, scope)(ctx)
+			ctx = next
+			scope = new Map([...scope, [stmt.identifier.name, type]])
+		} else if (stmt.type === "IfStatement") {
+			for (const clause of stmt.clauses) {
+				if (clause.type !== "ElseClause")
+					ctx = State.Exec(collect_Expression(clause.condition, scope), ctx)
+				const [nested, next] = collect_Block_rec(clause.body, scope)(ctx)
+				ctx = next
+				void all.push(...nested)
+			}
 		} else if (stmt.type === "ReturnStatement") {
 			const rs: Type.FuncReturn<Type.MetaVariable>[] = []
 			for (const arg of stmt.arguments) {
@@ -271,41 +313,27 @@ const collect_Func_Body = (
 				ctx = next
 				rs.push(arg.type === "Identifier" ? { Type: type, Name: arg.name } : { Type: type })
 			}
-			Option.Match(returns, {
-				onNone: () => {
-					returns = Option.Some(rs)
-				},
-				onSome: as => {
-					const len = Math.max(as.length, rs.length)
-					const merged: Type.FuncReturn<Type.MetaVariable>[] = []
-					for (let i=0; i < len; i++) {
-						const a: Type.FuncReturn<Type.MetaVariable> =
-							i >= as.length ? { Type: Type.Nil } : as[i]!
-						const b: Type.FuncReturn<Type.MetaVariable> =
-							i >= rs.length ? { Type: Type.Nil } : rs[i]!
-						const ct = Type.MkUnion(a.Type, b.Type)
-						const cn = MergeParamOrReturnNames(a.Name, b.Name)
-						const c: Type.FuncReturn<Type.MetaVariable> = { Name: cn, Type: ct }
-						void merged.push(c)
-					}
-					returns = Option.Some(merged)
-				}
-			})
+			void all.push(rs)
 		} else {
 			console.error("UNHANDLED FUNCTION BODY STATEMENT: " + stmt.type)
-			// TODO - why are no other statements handled? You can declare globals inside
-			// a function body (even if that's horrible), but the above only handles
-			// local assignments. We should probably just handle every expression.
 		}
 	}
 
-	// A no-return function implicitly returns Unit.
-	const retn = Option.DefaultLazy(
-		returns,
-		(): Array<Type.FuncReturn<Type.MetaVariable>> => [{ Type: Type.Nil }],
-	)
-	return [retn, ctx]
+	return [all, ctx]
 }
+
+/** Whether every path explicitly returns. */
+const has_explicit_return_rec = (body: Array<N.Node>): boolean => body.some(stmt => {
+	switch (stmt.type) {
+	case "ReturnStatement":
+		return true
+	case "IfStatement":
+		return stmt.clauses.some(x => x.type === "ElseClause")
+			&& stmt.clauses.every(x => has_explicit_return_rec(x.body))
+	default:
+		return false
+	}
+})
 
 export const Collect_File = (nodes: Array<N.Node>): State<MetaContext, Array<GlobalVarUnsolved>> => ctx => {
 	const globals: GlobalVarUnsolved[] = []
@@ -347,11 +375,12 @@ export const Collect_File = (nodes: Array<N.Node>): State<MetaContext, Array<Glo
 			}
 			break
 		case "FunctionDeclaration": {
-			if (node.isLocal || node.identifier === null) break
+			if (node.identifier === null) break
 			const [type, next] = collect_Func_Declaration(node, scope)(ctx)
 			ctx = next
 			scope = new Map([...scope, [node.identifier.name, type]])
-			globals.push({ Name: node.identifier.name, Type: type })
+			if (!node.isLocal)
+				void globals.push({ Name: node.identifier.name, Type: type })
 			break
 		}
 		}
@@ -361,24 +390,27 @@ export const Collect_File = (nodes: Array<N.Node>): State<MetaContext, Array<Glo
 }
 
 // ************ Solve ************
-const solveFunctionCall_throws = (call: Call): State<MetaContext, void> => ctx0 => {
+const solveFunctionCall = (call: Call): State<MetaContext, void> => ctx0 => {
 	const [fn, ctx1] = Instantiate(call.Callee)(ctx0)
-	if (fn._tag !== "function")
-		throw new Error("Callee isn't a function: " + fn._tag)
-
-	// Apply constraints to parameters.
-	// Arguments may be optional, in which case Lua defaults them to 'nil'.
-	const [_, ctx2] = State.TraverseArray(
-		fn.Params,
-		(p, i) => Constrain(p.Type, call.Args[i] ?? Type.Nil),
-	)(ctx1)
-	return Constrain(call.Result, Type.MkUnion(...fn.Returns.map(x => x.Type)))(ctx2)
+	if (fn._tag !== "function") {
+		// TODO - A parameter's type should become a function when it's called.
+		return Constrain(call.Result, Type.Unknown)(ctx1)
+	}
+	else {
+		// Apply constraints to parameters.
+		// Arguments may be optional, in which case Lua defaults them to 'nil'.
+		const [_, ctx2] = State.TraverseArray(
+			fn.Params,
+			(p, i) => Constrain(p.Type, call.Args[i] ?? Type.Nil),
+		)(ctx1)
+		return Constrain(call.Result, Type.MkUnion(...fn.Returns.map(x => x.Type)))(ctx2)
+	}
 }
 
 const solveConstraint = (c: Constraint): State<MetaContext, void> => {
 	switch (c._tag) {
 	case "assign": throw new Error("TODO assignment should widen union")
-	case "call": return solveFunctionCall_throws(c)
+	case "call": return solveFunctionCall(c)
 	case "require": return Constrain(c.Type, c.Requirement)
 	}
 }

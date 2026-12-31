@@ -5,15 +5,11 @@ import { Array, Flow, Option, Pipe, Result } from "purity-seal"
 
 import { AnnotateFiles } from "./Annotate.pure.ts"
 import * as AST from "./Tree/AST.nodejs.ts"
+import { StripComments } from "./Examples/File.nodejs.ts"
 
 const fixturesDir = new URL("./Fixtures/", import.meta.url)
 const toFilepath = (filename: string) => new URL(filename, fixturesDir)
 const read = (filename: string) => readFileSync(toFilepath(filename), "utf-8")
-
-const stripComments = (source: string): string => source
-	.split("\n")
-	.filter(line => !(line.startsWith("-- ") || line === "--"))
-	.join("\n")
 
 const zip2 = <A, B>(as: Array<A>, bs: Array<B>): [A, B][] =>
 	as.map((a, i) => [a, bs[i]!])
@@ -35,7 +31,7 @@ void describe("Fixture file pairs", async () => {
 	const exps = Pipe(
 		zip2(keys, expNames),
 		xs => xs.filter(([k, n]) => existsSync(toFilepath(n))),
-		xs => xs.map(([k, n]) => [k, stripComments(read(n))] as const),
+		xs => xs.map(([k, n]) => [k, StripComments(read(n))] as const),
 		xs => new Map(xs),
 	)
 

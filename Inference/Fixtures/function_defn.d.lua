@@ -19,7 +19,7 @@ function H(a, b) end
 ---@nodiscard
 function I(x) end
 
----@param x string | number
+---@param x number | string
 ---@return string
 ---@nodiscard
 function J(x) end
@@ -39,9 +39,19 @@ function L(x) end
 ---@return number
 ---@nodiscard
 function Multiple_Return(x) end
---
--- TODO - implement this after generics
--- ---@param a boolean
--- ---@return number | string
--- ---@nodiscard
--- function Conditional_Type_Return_Statement(a) end
+
+---@generic A
+---@param a A
+---@return number | string
+---@nodiscard
+function Conditional_Type_Return_Statement(a) end
+
+---@generic A
+---@param a A
+---@return nil | number
+---@nodiscard
+function Conditional_Return(a) end
+
+---@return number
+---@nodiscard
+function Nested_Local_Function() end

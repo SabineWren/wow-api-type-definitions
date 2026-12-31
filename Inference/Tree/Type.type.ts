@@ -88,6 +88,7 @@ export type UnsolvedUnion = union<MetaVariable>
 
 export type TypeTerm<MV> = single<MV> | union<MV>
 export type Unsolved = TypeTerm<MetaVariable>
+export type SolvedSingle = single<never>
 export type Solved = TypeTerm<never>
 
 // ************ Constructors ************

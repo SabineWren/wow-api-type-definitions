@@ -154,8 +154,42 @@ const assignmentValue = (type: Type.Solved): string => {
 	}
 }
 
-const annotateMembers = (members: ReadonlySet<Type.Solved>): string[] => Pipe(
-	members.values().map(annotateWrapFuncUnion),
+// TODO - WIP
+type orderable = Exclude<Type.Solved, Type.Literal | { _tag: "union" }>
+// Could probably use an indexing function to avoid explicit numbers.
+const unionOrder: Record<orderable["_tag"], number> = {
+	"nil": 10,
+	"unknown": 12,
+	"bound": 15,
+	"boolean": 20,
+	"number": 30,
+	"string": 40,
+	"function": 50,
+	"class": 60,
+	"table": 65,
+}
+// TODO - we don't store unions in sorted order.
+// This slows interning, and means we perform a redundant sort here.
+// We can probably make a sorted-union type instead.
+// TODO - This is a very imperative lexicographic sort.
+// Should define an order using base type,
+// with normalized literal values to break ties.
+const cmpUnionMembers = (a: Type.SolvedSingle, b: Type.SolvedSingle) => {
+	if (
+		a._tag === "literal" && b._tag === "literal"
+		&& a.BaseType == b.BaseType
+	)
+		return a.Value.localeCompare(b.Value, "en-us")
+	else {
+		const ta = a._tag === "literal" ? a.BaseType : a._tag
+		const tb = b._tag === "literal" ? b.BaseType : b._tag
+		return unionOrder[ta] - unionOrder[tb]
+	}
+}
+
+const annotateMembers = (members: ReadonlySet<Type.SolvedSingle>): string[] => Pipe(
+	[...members.values()].sort(cmpUnionMembers),
+	xs => xs.map(annotateWrapFuncUnion),
 	// Different literals can share a base type.
 	xs => [...new Set(xs)],
 )

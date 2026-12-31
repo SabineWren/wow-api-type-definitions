@@ -7,7 +7,7 @@ Nested_Table_Num_Str = { }
 ---@type { v: number | string }
 Nested_Table_Str_Num = { }
 
----@type { v: boolean | nil }
+---@type { v: nil | boolean }
 Nested_Table_Bool_Nil = { }
 
 ---@type { f: (fun(): boolean, nil), a: number }
@@ -22,7 +22,7 @@ function Nested_Func_Num_Str() end
 ---@nodiscard
 function Nested_Func_Str_Num() end
 
----@return boolean | nil
+---@return nil | boolean
 ---@nodiscard
 function Nested_Func_Bool_Nil() end
 
