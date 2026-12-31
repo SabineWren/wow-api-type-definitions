@@ -168,28 +168,25 @@ const unionOrder: Record<orderable["_tag"], number> = {
 	"class": 60,
 	"table": 65,
 }
-// TODO - we don't store unions in sorted order.
-// This slows interning, and means we perform a redundant sort here.
-// We can probably make a sorted-union type instead.
-// TODO - This is a very imperative lexicographic sort.
-// Should define an order using base type,
-// with normalized literal values to break ties.
-const cmpUnionMembers = (a: Type.SolvedSingle, b: Type.SolvedSingle) => {
-	if (
-		a._tag === "literal" && b._tag === "literal"
-		&& a.BaseType == b.BaseType
-	)
-		return a.Value.localeCompare(b.Value, "en-us")
-	else {
-		const ta = a._tag === "literal" ? a.BaseType : a._tag
-		const tb = b._tag === "literal" ? b.BaseType : b._tag
-		return unionOrder[ta] - unionOrder[tb]
-	}
-}
+const memberRank = (t: Type.SolvedSingle) =>
+	unionOrder[t._tag === "literal" ? t.BaseType : t._tag]
 
 const annotateMembers = (members: ReadonlySet<Type.SolvedSingle>): string[] => Pipe(
-	[...members.values()].sort(cmpUnionMembers),
-	xs => xs.map(annotateWrapFuncUnion),
+	// Zonking replaces metavariables with other types, so
+	// it's not really possible to store unions in sorted order.
+	//
+	// We can't sort until we know the text to break ties of equal rank.
+	// That means we either box in a record, or re-annotate when comparing.
+	// A box seems like the lesser evil.
+	members.values().map(a => ({
+		Rank: memberRank(a),
+		Text: annotateWrapFunc(a),
+	})).toArray(),
+	xs => xs.sort((a, b) => a.Rank === b.Rank
+		? a.Text.localeCompare(b.Text, "en-us")
+		: a.Rank - b.Rank
+	),
+	xs => xs.map(x => x.Text),
 	// Different literals can share a base type.
 	xs => [...new Set(xs)],
 )
@@ -197,7 +194,6 @@ const annotateMembers = (members: ReadonlySet<Type.SolvedSingle>): string[] => P
 const annotateType = (t: Type.Solved): string => {
 	switch (t._tag) {
 	// ************ Branch ************
-	// TODO - Perhaps we should sort union members?
 	case "union": return annotateMembers(t.Members).join(" | ")
 	// ************ Leaf ************
 	case "boolean": return "boolean"

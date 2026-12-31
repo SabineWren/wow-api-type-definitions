@@ -6,8 +6,8 @@ import { Pipe } from "purity-seal"
 
 export type Assign = Readonly<{
 	_tag: "assign"
-	// Left
-	// Right
+	Left: Type.MetaVariable
+	Right: Type.Unsolved
 }>
 
 /** ex. `x + 1` needs `x` to be a number. */
