@@ -43,3 +43,9 @@ x2 = 1
 
 ---@type nil
 y2 = nil
+
+---@generic A
+---@param a A
+---@return A | string a
+---@nodiscard
+function Assignment_To_Parameter(a) end

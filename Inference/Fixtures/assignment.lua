@@ -22,3 +22,8 @@ local world = "hello!"
 -- Multiple assignments in one line
 x1, y1 = 1, "a"
 x2, y2 = 1
+
+function Assignment_To_Parameter(a)
+	if not a then a = "s" end
+	return a
+end

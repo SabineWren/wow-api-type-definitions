@@ -3,6 +3,11 @@ import { type Array, State } from "./Lib/pure.ts"
 import { Pipe } from "purity-seal"
 
 // TODO - move constraints to submodule
+
+export type Assign = Readonly<{
+	_tag: "assign"
+}>
+
 /** ex. `x + 1` needs `x` to be a number. */
 export type Require = Readonly<{
 	_tag: "require"
@@ -16,7 +21,7 @@ export type Call = Readonly<{
 	Args: Array<Type.Unsolved>
 	Result: Type.MetaVariable
 }>
-export type Constraint = Require | Call
+export type Constraint = Assign | Require | Call
 
 const addConstraint = (constraint: Constraint): State<MetaContext, void> =>
 	State.Modify(ctx => ({

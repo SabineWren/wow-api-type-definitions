@@ -377,6 +377,7 @@ const solveFunctionCall_throws = (call: Call): State<MetaContext, void> => ctx0 
 
 const solveConstraint = (c: Constraint): State<MetaContext, void> => {
 	switch (c._tag) {
+	case "assign": throw new Error("TODO assignment should widen union")
 	case "call": return solveFunctionCall_throws(c)
 	case "require": return Constrain(c.Type, c.Requirement)
 	}

@@ -1,25 +1,27 @@
-## AST
-3 stages of tree:
-1. Lua AST
-2. Types Unsolved (contains metavariables)
-3. Types Solved (Zonked)
-
 ## Type Inference Pipeline
+Infer is the most complicated stage. See the worked example files for what each sub-stage does. The short version:
+- Collect - Create unsolved metavariables & Constraints.
+- Solve - Apply constraints to build a dictionary from metavariables to types.
+- Generalize - Choose a type variable for each unsolved metavariable.
+- Zonk - Replace every metavariable using the solutions and generalized mapping.
+
 ```fs
 // TODO DRY - move this pipeline into a top level file.
 // An entry point should basically read like this, but in TypeScript.
 // Currently `Annotate` does this, but it doesn't read as clearly.
 LuaSourceFiles// string[][]
 |> Array.Map ParseOrThrow// AST[]
-|> Infer =
-	Collect// Unsolved metavariables & Constraint State
-	>> Solve// Solved metavariables
-	>> Generalize// Name generics
-	>> Zonk// Replace metavariables with concrete types
+|> Infer = Collect >> Solve >> Generalize >> Zonk
 |> Array.Filter(HasExports)
 // Format solved AST into LuaLS type annotations.
 |> Array.Map(AnnotateFile)// string[][]
 ```
+
+## AST
+3 stages of tree:
+1. Lua AST
+2. Types Unsolved (contains metavariables)
+3. Types Solved (Zonked)
 
 Only expressions may appear on the RHS of assignment.
 | Expression  | Example |
