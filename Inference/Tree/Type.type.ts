@@ -144,9 +144,12 @@ export const MkUnion = <MV extends never | MetaVariable>(...types: Array<TypeTer
 	if (union.size === 0)
 		throw new Error("Empty union invalid")
 
-	return union.size === 1
-		? union.values().next().value!
-		: Intern({ _tag: "union", Members: union })
+	if (union.has(Unknown))
+		return Unknown
+	else if (union.size === 1)
+		return union.values().next().value!
+	else
+		return Intern({ _tag: "union", Members: union })
 }
 
 // ************ Functor ************

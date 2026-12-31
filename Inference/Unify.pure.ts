@@ -1,17 +1,7 @@
 import { Array, Option } from "purity-seal"
 import * as Type from "./Tree/Type.type.ts"
-import { Lookup, Refine, Solve, type MetaContext } from "./MetaContext.pure.ts"
+import { Lookup, type MetaContext, Update } from "./MetaContext.pure.ts"
 import { State } from "./Lib/State/pure.ts"
-
-// Follow metavariable chain until unsolved or concrete type
-const resolveMetaVariable = (t: Type.Unsolved, ctx: MetaContext): Type.Unsolved => {
-	if (t._tag !== "meta")
-		return t
-	else {
-		const [entry] = Lookup(t.Id)(ctx)
-		return entry.Solved ? resolveMetaVariable(entry.Type, ctx) : t
-	}
-}
 
 // This shouldn't fail in a well-typed program.
 const narrowUnion = (u: Type.UnsolvedUnion, x: Exclude<Type.Unsolved, Type.UnsolvedUnion>): Type.UnsolvedSingle => {
@@ -87,28 +77,66 @@ const intersectTypes = (a: Type.Unsolved, b: Type.Unsolved): Type.Unsolved => {
 		throw new Error("TODO disjoint concrete types. Implement a 'never' type.")
 }
 
-const constrainMetavariable = (id: number, other: Type.Unsolved): State<MetaContext, void> =>
-	State.Modify(ctx => {
-		const [entry] = Lookup(id)(ctx)
-		if (!entry.Solved)
-			return Solve(id, other)(ctx)[1]
-		else {
-			const current = resolveMetaVariable(Type.MkMeta(id), ctx)
-			const o = resolveMetaVariable(other, ctx)
-			// TODO - clean this up
-			// These next 2 cases are the same:
-			// The solution chain ended at an unsolved metavariable.
-			// Chain it to our current solution.
-			if (o._tag === "meta")
-				return o.Id === id ? ctx : Solve(o.Id, current)(ctx)[1]
-			else if (current._tag === "meta")
-				return Solve(current.Id, o)(ctx)[1]
-			else
-				return Refine(id, intersectTypes(current, o))(ctx)[1]
-		}
-	})
+const sequence = (...steps: State<MetaContext, void>[]): State<MetaContext, void> =>
+	State.Map(State.TraverseArray(steps, x => x), () => undefined)
 
+/** `left` can also hold `right`. */
+export const Widen = (left: Type.MetaVariable, right: Type.Unsolved): State<MetaContext, void> => {
+	if (right._tag === "union")
+		return sequence(...right.Members.values().map(x => Widen(left, x)))
+	else if (right._tag === "meta")
+		return State.Bind(Lookup(left.Id), l => State.Bind(Lookup(right.Id), r =>
+			r.Level > l.Level ? flow(right, left) : hold(left, right)))
+	else
+		return hold(left, right)
+}
 
+/** `type` and everything it holds must be `needs`. */
+export const Narrow = (type: Type.Unsolved, needs: Type.Unsolved): State<MetaContext, void> => {
+	if (needs._tag === "meta")
+		throw new Error("Unexpected metavariable constraint")
+	else if (type._tag === "union")
+		return sequence(...type.Members.values().map(x => Narrow(x, needs)))
+	else if (type._tag === "meta")
+		return State.Bind(Lookup(type.Id), x => {
+			const old = Option.Default(x.Needs, null)
+			const narrowed = old === null ? needs : intersectTypes(old, needs)
+			return narrowed === old
+				? sequence()
+				: sequence(
+					Update(type.Id, { Needs: Option.Some(narrowed) }),
+					...x.Holds.values().map(held => Narrow(held, narrowed)),
+				)
+		})
+	else {
+		const error = typecheck(type, needs)
+		if (Option.IsSome(error)) console.error("Type error", error.value)
+		return sequence()
+	}
+}
+
+const hold = (left: Type.MetaVariable, right: Type.UnsolvedSingle): State<MetaContext, void> =>
+	State.Bind(
+		Lookup(left.Id),
+		l => left === right || l.Holds.has(right)
+			? sequence()
+			: sequence(
+				Update(left.Id, { Holds: new globalThis.Set([...l.Holds, right]) }),
+				...l.FlowsInto.values().map(outer => Widen(outer, right)),
+				Option.Match(l.Needs, {
+					onNone: () => sequence(),
+					onSome: needs => Narrow(right, needs),
+				}),
+			),
+	)
+
+const flow = (inner: Type.MetaVariable, outer: Type.MetaVariable): State<MetaContext, void> =>
+	State.Bind(Lookup(inner.Id), x => x.FlowsInto.has(outer)
+		? sequence()
+		: sequence(
+			Update(inner.Id, { FlowsInto: new globalThis.Set([...x.FlowsInto, outer]) }),
+			...x.Holds.values().map(held => Widen(outer, held)),
+		))
 
 // TODO - DELETE THIS FUNCTION.
 // A superior approach is to introduce a never/void type.
@@ -136,19 +164,3 @@ const typecheck = (a: Exclude<Type.Unsolved, Type.MetaVariable>, b: Exclude<Type
 			return lit.BaseType === other._tag ? Option.None() : Option.Some(`${lit.Value}: ${lit.BaseType} <> ${other._tag}`)
 	}
 }
-
-export const Constrain = (a: Type.Unsolved, b: Type.Unsolved): State<MetaContext, void> =>
-	State.Modify(ctx => {
-		if (a._tag === "meta")
-			return constrainMetavariable(a.Id, b)(ctx)[1]
-		else if (b._tag === "meta")
-			return constrainMetavariable(b.Id, a)(ctx)[1]
-		// No change to context if we don't have a metavariable to update.
-		else {
-			const error = typecheck(a, b)
-			if (Option.IsSome(error)) console.error("Type error", error.value)
-			return ctx
-		}
-	})
-
-

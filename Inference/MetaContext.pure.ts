@@ -1,6 +1,6 @@
 import * as Type from "./Tree/Type.type.ts"
-import { type Array, State } from "./Lib/pure.ts"
-import { Pipe } from "purity-seal"
+import { type Array, Set, State } from "./Lib/pure.ts"
+import { Option } from "purity-seal"
 
 // TODO - move constraints to submodule
 
@@ -37,11 +37,23 @@ const Call = (callee: Type.Unsolved, argTypes: Array<Type.Unsolved>, mv: Type.Me
 	addConstraint({ _tag: "call", Callee: callee, Args: argTypes, Result: mv })
 export const Constraint = { Require, Call }
 
-export type MetaEntry = Readonly<
-	| { Solved: false }
-	| { Solved: true, Type: Type.Unsolved }
->
+export type Origin = "call" | "global" | "local" | "parameter"
+export type MetaEntry = Readonly<{
+	Origin: Origin
+	/** Depth of function scope. */
+	Level: number
+	/** Lower bound - Union of every type assigned to this. */
+	Holds: Set<Type.UnsolvedSingle>
+	/** Upper bound - Intersection of what its uses require. */
+	Needs: Option<Type.Unsolved>
+	/** An inner metavariable can't leave its scope, but may be assigned
+	* to an outer variable. We track this to widen the types of outer variables. */
+	FlowsInto: Set<Type.MetaVariable>
+}>
 
+/** Signpost - {@link MetaContext} and {@link Update}
+* TODO - Solving a metavariable should change the entry type,
+* similar to how Zonk updates to AST. */
 export type MetaContext = Readonly<{
 	// Order shouldn't matter because intersection commutes.
 	// We don't intern these, so there isn't a clearly better collection type.
@@ -53,49 +65,35 @@ export type MetaContext = Readonly<{
 export const Empty: MetaContext =
 	{ Constraints: [], Entries: new globalThis.Map(), NextId: 0 }
 
-export const FreshMeta: State<MetaContext, Type.MetaVariable> = ctx => {
-	const id = ctx.NextId
-	return Pipe(
-		seqAppend(ctx.Entries.entries(), [id, { Solved: false }]),
-		xs => new globalThis.Map(xs),
-		(entries): MetaContext => ({
-			Constraints: ctx.Constraints,
-			Entries: entries,
-			NextId: id + 1
-		}),
-		next => [Type.MkMeta(id), next]
-	)
+export const FreshMeta = (
+	origin: Origin,
+	level: number,
+): State<MetaContext, Type.MetaVariable> => ctx => {
+	const entry: MetaEntry = {
+		Origin: origin,
+		Level: level,
+		Holds: Set.Empty,
+		Needs: Option.None(),
+		FlowsInto: Set.Empty,
+	}
+	const next: MetaContext = {
+		Constraints: ctx.Constraints,
+		Entries: new globalThis.Map([...ctx.Entries, [ctx.NextId, entry]]),
+		NextId: ctx.NextId + 1,
+	}
+	return [Type.MkMeta(ctx.NextId), next]
 }
 
-const setSolution = (ctx: MetaContext, id: number, type: Type.Unsolved): MetaContext => ({
-	Constraints: ctx.Constraints,
-	Entries: Pipe(
-		seqAppend(ctx.Entries, [id, { Solved: true, Type: type }]),
-		xs => new globalThis.Map(xs),
-	),
-	NextId: ctx.NextId,
-})
-
-export const Solve = (id: number, type: Type.Unsolved): State<MetaContext, void> =>
-	State.Modify(ctx => {
-		const entry = ctx.Entries.get(id)
-		if (entry === undefined)
-			throw new Error(`Unknown metavariable ${id}`)
-		else if (entry.Solved)
-			throw new Error(`Metavariable ${id} already solved`)
-		else
-			return setSolution(ctx, id, type)
-	})
-
-// Overwrite a metavariable's solution. Unlike Solve, this does not throw when
-// the entry is already solved; used to narrow a solution to a more specific type.
-export const Refine = (id: number, type: Type.Unsolved): State<MetaContext, void> =>
-	State.Modify(ctx => {
-		if (!ctx.Entries.has(id))
-			throw new Error(`Unknown metavariable ${id}`)
-		else
-			return setSolution(ctx, id, type)
-	})
+/** Signpost - {@link MetaContext} and {@link Update}
+* TODO - Solving a metavariable should change the entry type,
+* similar to how Zonk updates to AST. */
+export const Update = (id: number, change: Partial<MetaEntry>): State<MetaContext, void> =>
+	State.Bind(Lookup(id), entry => State.Modify(ctx => ({
+		Constraints: ctx.Constraints,
+		// TODO Dict.Set
+		Entries: new globalThis.Map([...ctx.Entries, [id, { ...entry, ...change }]]),
+		NextId: ctx.NextId,
+	})))
 
 export const Lookup = (id: number): State<MetaContext, MetaEntry> => ctx => {
 	const entry = ctx.Entries.get(id)
@@ -104,9 +102,6 @@ export const Lookup = (id: number): State<MetaContext, MetaEntry> => ctx => {
 	else
 		return [entry, ctx]
 }
-
-// export const IsSolved = (id: number): State<MetaContext, boolean> =>
-// 	State.Map(Lookup(id), entry => entry.Solved)
 
 // TODO - Put a better append in Lib and use it instead.
 const seqAppend = <A>(as: Iterable<A>, a: A): Array.NonEmpty<A> =>

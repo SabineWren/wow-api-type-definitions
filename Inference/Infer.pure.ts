@@ -2,8 +2,8 @@ import { Option, Pipe } from "purity-seal"
 import { Array } from "./Lib/pure.ts"
 import * as N from "./Tree/AST.type.ts"
 import * as Type from "./Tree/Type.type.ts"
-import { type Call, Constraint, FreshMeta, type MetaContext } from "./MetaContext.pure.ts"
-import { Constrain, MergeParamOrReturnNames } from "./Unify.pure.ts"
+import { type Call, Constraint, FreshMeta, Lookup, type MetaContext } from "./MetaContext.pure.ts"
+import { MergeParamOrReturnNames, Narrow, Widen } from "./Unify.pure.ts"
 import { State } from "./Lib/State/pure.ts"
 import { Instantiate } from "./Instantiate.pure.ts"
 
@@ -30,7 +30,8 @@ const collect_function_call = (
 	const [callee, ctx1] = collect_Expression(base, env)(ctx0)
 	// Constrain literals as narrowly as possible, and let the annotator widen.
 	const [argTypes, ctx2] = State.TraverseArray(args, arg => collect_Expression(arg, env))(ctx1)
-	const [result, ctx3] = FreshMeta(ctx2)
+	// TODO - REMOVE BEFORE FLIGHT - 0 for depth is wrong
+	const [result, ctx3] = FreshMeta("call", 0)(ctx2)
 	const [_, ctx4] = Constraint.Call(callee, argTypes, result)(ctx3)
 	return [result, ctx4]
 }
@@ -234,7 +235,8 @@ const collect_Func_Declaration = (
 	for (const p of node.parameters) {
 		if (p.type === "VarargLiteral") { hasVararg = true; continue }
 		// Each parameter starts as a fresh metavariable; body usage solves it.
-		const [meta, next] = FreshMeta(ctx)
+		// TODO - REMOVE BEFORE FLIGHT - 0 for depth is wrong
+		const [meta, next] = FreshMeta("parameter", 0)(ctx)
 		ctx = next
 		scope = new Map([...scope, [p.name, meta]])
 		params.push({ Name: p.name, Type: meta })
@@ -391,27 +393,47 @@ export const Collect_File = (nodes: Array<N.Node>): State<MetaContext, Array<Glo
 
 // ************ Solve ************
 const solveFunctionCall = (call: Call): State<MetaContext, void> => ctx0 => {
-	const [fn, ctx1] = Instantiate(call.Callee)(ctx0)
+	const [result, _] = Lookup(call.Result.Id)(ctx0)
+	const [fn, ctx1] = Instantiate(call.Callee, result.Level)(ctx0)
+
+
 	if (fn._tag !== "function") {
 		// TODO - A parameter's type should become a function when it's called.
-		return Constrain(call.Result, Type.Unknown)(ctx1)
+		return Widen(call.Result, Type.Unknown)(ctx1)
 	}
 	else {
-		// Apply constraints to parameters.
-		// Arguments may be optional, in which case Lua defaults them to 'nil'.
 		const [_, ctx2] = State.TraverseArray(
 			fn.Params,
-			(p, i) => Constrain(p.Type, call.Args[i] ?? Type.Nil),
+			(param, i) => {
+				// Arguments may be optional, in which case Lua defaults them to 'nil'.
+				const arg: Type.Unsolved = call.Args[i] ?? Type.Nil
+				// This is a bit confusing because different types update in each case.
+				//
+				// Case 1 - If a param is solved, we can use it to narrow the arguments:
+				// Def'n: `function Add(a, b) return a + b end`
+				// Call:  `Add(x, 1)`
+				// The body constraints tell us `a` and `b` must be numeric.
+				// Therefore, arg `x` narrows to number.
+				//
+				// Case 2 - If the param is generic, the arg tells us the passed type:
+				// Def'n: `function F(a) a = a and a or 5; return a end`
+				// Call:  `F("s")`
+				// The passed type holds `"s"`. The body's assignment unions `5` to `a`,
+				// which is a copy, so it doesn't change what callers can pass.
+				return param.Type._tag === "meta"
+					? Widen(param.Type, arg)
+					: Narrow(arg, param.Type)
+			},
 		)(ctx1)
-		return Constrain(call.Result, Type.MkUnion(...fn.Returns.map(x => x.Type)))(ctx2)
+		return Widen(call.Result, Type.MkUnion(...fn.Returns.map(x => x.Type)))(ctx2)
 	}
 }
 
 const solveConstraint = (c: Constraint): State<MetaContext, void> => {
 	switch (c._tag) {
-	case "assign": throw new Error("TODO assignment should widen union")
+	case "assign": return Widen(c.Left, c.Right)
 	case "call": return solveFunctionCall(c)
-	case "require": return Constrain(c.Type, c.Requirement)
+	case "require": return Narrow(c.Type, c.Requirement)
 	}
 }
 
