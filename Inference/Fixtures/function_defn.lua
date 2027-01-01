@@ -47,3 +47,8 @@ function Nested_Local_Function()
 	local function one() return 1 end
 	return one()
 end
+
+function Return_Different_Lengths(a)
+	if a then return 1 end
+	return 1, "s"
+end

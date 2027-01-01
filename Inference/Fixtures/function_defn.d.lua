@@ -61,3 +61,10 @@ function Conditional_Return(a) end
 ---@return number
 ---@nodiscard
 function Nested_Local_Function() end
+
+---@generic A
+---@param a A
+---@return number
+---@return nil | string
+---@nodiscard
+function Return_Different_Lengths(a) end

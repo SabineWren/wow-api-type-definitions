@@ -38,3 +38,9 @@ function Fn_Call_Chain_2() end
 ---@return number
 ---@nodiscard
 function Fn_Call_Chain_3() end
+
+---@type nil
+Param_Missing = nil
+
+---@type string
+Param_Extra = "s"

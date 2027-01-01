@@ -272,6 +272,7 @@ export const FunctionCallBase = S.Union(
 	FunctionDeclaration,// (function() end)()
 	Identifier,// f()
 	IndexExpression,// obj["method"]()
+	LogicalExpression,// (f or g)()
 	MemberExpression,// obj.method()
 	StringCallExpression,// f"hello"()
 )
@@ -280,6 +281,7 @@ export type FunctionCallBase =
 	| FunctionDeclaration
 	| typeof Identifier.Type
 	| IndexExpression
+	| LogicalExpression
 	| MemberExpression
 	| StringCallExpression
 export type FunctionCallBaseE =
@@ -287,6 +289,7 @@ export type FunctionCallBaseE =
 	| FunctionDeclarationE
 	| typeof Identifier.Encoded
 	| IndexExpressionE
+	| LogicalExpressionE
 	| MemberExpressionE
 	| StringCallExpressionE
 

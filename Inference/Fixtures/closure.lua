@@ -1,3 +1,9 @@
+function Closure_Param_Reassigned(a)
+	local set = function() a = "s" end
+	set()
+	return a
+end
+
 -- ************ Transitive parameter constraints ************
 -- This requires instantiations to reference the original metavariable.
 function Closure_Add_Transitive_1(a)

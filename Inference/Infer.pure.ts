@@ -198,8 +198,12 @@ const collect_Expression = (node: N.Node, env: env): State<Collect.Collected, Ty
 		return findVar(env, node.name)
 	case "IndexExpression":// lhs = t[i]
 		throw new Error("TODO IndexExpression")
-	case "LogicalExpression":// lhs = x and y
-		throw new Error("TODO LogicalExpression")
+	case "LogicalExpression":// x and y
+		// node.left
+		// node.operator
+		// node.right
+		// TODO LogicalExpression
+		return State.Pure(Type.Unknown)
 	case "MemberExpression":// lhs = t.x
 		throw new Error("TODO MemberExpression")
 	case "TableConstructorExpression":// lhs = {}

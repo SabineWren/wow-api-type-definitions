@@ -8,10 +8,3 @@ local function countdown(n)
 end
 Recursion_Call_Closure = countdown(3)()
 ```
-
-## Operators
-```lua
-local f = function(a) return a end
-local g = function(b) return "s" end
-Both = (f or g)(1)
-```

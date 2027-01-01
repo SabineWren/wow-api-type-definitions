@@ -1,5 +1,11 @@
 ---@meta
 
+---@generic A
+---@param a A
+---@return A | string a
+---@nodiscard
+function Closure_Param_Reassigned(a) end
+
 ---@param a number
 ---@return number a
 ---@nodiscard

@@ -32,3 +32,8 @@ Self_Return_Str = self_Return_Func("a")
 function Fn_Call_Chain_1() return Fn_Call_Chain_2() end
 function Fn_Call_Chain_2() return Fn_Call_Chain_3() end
 function Fn_Call_Chain_3() return 1 end
+
+-- Arguments don't match parameters
+local second = function(a, b) return b end
+Param_Missing = second(1)
+Param_Extra = second(1, "s", true)
