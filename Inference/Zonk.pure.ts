@@ -16,30 +16,28 @@ export const Zonk = (
 
 /** Replaces solved metavariables with their solutions, and keeps the unsolved ones. */
 export const ApplySolutions = (
-	t: Type.Unsolved, ctx: Solve.Solutions, seen: Set<Type.MetaVariable>,
+	t: Type.Unsolved, ctx: Solve.Solutions, seen: Set<Type.Unsolved>,
 ): Type.Unsolved =>
 	Type.Bind(t, mv => {
-		const types = flatten_solutions_rec(mv, ctx, seen)
-		return types.length === 0 ? Type.Unknown : Type.MkUnion(...types)
+		const types = Solve.Reachable(mv, ctx).values()
+			.flatMap(x => solutionsOf(x, ctx))
+			.toArray()
+		// Edge case - a type contains itself
+		// ex. `function F() return F end`
+		if (types.length === 0 || types.some(x => seen.has(x)))
+			return Type.Unknown
+		else
+			return Type.MkUnion(...types.map(x => x._tag === "meta"
+				? x
+				: ApplySolutions(x, ctx, Set.Append(seen, x))
+			))
 	})
 
-/** Every type a variable can hold, including through other variables. */
-const flatten_solutions_rec = (
-	mv: Type.MetaVariable, ctx: Solve.Solutions, seen: Set<Type.MetaVariable>,
-): Array<Type.Unsolved> => {
+/** What a variable holds, other than more variables. */
+const solutionsOf = (mv: Type.MetaVariable, ctx: Solve.Solutions): Iterable<Type.Unsolved> => {
 	const [entry] = Solve.Lookup(mv.Id)(ctx)
-	const next = new globalThis.Set([...seen, mv])
-
-	// Edge case - a variable holds itself
-	// ex. `function F() return F end`
-	if (seen.has(mv))
-		return []
-	else if (entry.Holds.size > 0)
-		return entry.Holds.values().flatMap(
-			x => x._tag === "meta"
-				? flatten_solutions_rec(x, ctx, next)
-				: [ApplySolutions(x, ctx, next)]
-		).toArray()
+	if (entry.Holds.size > 0)
+		return entry.Holds.values().filter(x => x._tag !== "meta")
 	else
 		switch (entry.Origin) {
 		case "parameter": return [Option.Default(entry.Needs, mv)]

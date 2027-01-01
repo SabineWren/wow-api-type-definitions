@@ -6,7 +6,7 @@ import * as Collect from "./Collect.type.ts"
 import { type Call, Constraint } from "./Collect.type.ts"
 import * as Solve from "./Solve.type.ts"
 import { MergeParamOrReturnNames, Narrow, Widen } from "./Unify.pure.ts"
-import { State } from "./Lib/State/pure.ts"
+import { Set, State } from "./Lib/pure.ts"
 import { Instantiate } from "./Instantiate.pure.ts"
 
 const pairSwap = <A, B>([a, b]: Readonly<[A, B]>): [B, A] => [b, a]// TODO move to Lib
@@ -76,8 +76,8 @@ const collect_Unary = (node: N.UnaryExpression, env: env): State<Collect.Collect
 // Comparison: output is boolean
 // string union (..) implicit conversion with type signature:
 // (number | string) -> (number | string) -> string
-const arithmeticOps: ReadonlySet<N.BinaryOperator> = new Set(["+", "-", "*", "/"])
-const comparisonOps: ReadonlySet<N.BinaryOperator> = new Set(["<", "<=", "==", "~=", ">=", ">"])
+const arithmeticOps: ReadonlySet<N.BinaryOperator> = Set.OfIterable(["+", "-", "*", "/"])
+const comparisonOps: ReadonlySet<N.BinaryOperator> = Set.OfIterable(["<", "<=", "==", "~=", ">=", ">"])
 const stringUnionOperand: Type.Unsolved = Type.MkUnion(Type.String, Type.Number)
 
 const collect_Binary = (node: N.BinaryExpression, env: env): State<Collect.Collected, Type.Unsolved> =>
@@ -264,8 +264,16 @@ const collect_Func_Declaration = (
 		ctx_mut = State.Exec(Constraint.Assign(mv, passed), ctx2)
 	}
 
-	const [returns, next] = collect_Func_Body(node.body, scope)(ctx_mut)
-	return [Type.MkFunc(params, returns, hasVararg), next]
+	const [returned, ctx3] = collect_Func_Body(node.body, scope)(ctx_mut)
+	// Returning a value assigns it to the function's result.
+	const [returns, ctx4] = State.TraverseArray(returned, r => State.Bind(
+		Collect.FreshMeta("local", scope.Level),
+		mv => State.Map(
+			Constraint.Assign(mv, r.Type),
+			() => ({ Name: r.Name, Type: mv }),
+		),
+	))(ctx3)
+	return [Type.MkFunc(params, returns, hasVararg), ctx4]
 }
 
 const collect_Func_Body = (
@@ -405,7 +413,7 @@ export const Collect_File = (
 		xs => new globalThis.Map(xs),
 	)
 
-	const assigned = new globalThis.Set(
+	const assigned = Set.OfIterable(
 		ctx1.Constraints.values()
 			.drop(ctx0.Constraints.length)// Skip earlier files.
 			.filter(c => c._tag === "assign")
@@ -424,52 +432,113 @@ export const Collect_File = (
 }
 
 // ************ Solve ************
-const solveFunctionCall = (call: Call): State<Solve.Solutions, void> => ctx0 => {
-	const [result, _] = Solve.Lookup(call.Result.Id)(ctx0)
-	const [fn, ctx1] = Instantiate(call.Callee, result.Level)(ctx0)
-
-
-	if (fn._tag !== "function") {
-		// TODO - A parameter's type should become a function when it's called.
-		return Widen(call.Result, Type.Unknown)(ctx1)
-	}
-	else {
-		const [_, ctx2] = State.TraverseArray(
-			fn.Params,
-			(param, i) => {
-				// Arguments may be optional, in which case Lua defaults them to 'nil'.
-				const arg: Type.Unsolved = call.Args[i] ?? Type.Nil
-				// This is a bit confusing because different types update in each case.
-				//
-				// Case 1 - If a param is solved, we can use it to narrow the arguments:
-				// Def'n: `function Add(a, b) return a + b end`
-				// Call:  `Add(x, 1)`
-				// The body constraints tell us `a` and `b` must be numeric.
-				// Therefore, arg `x` narrows to number.
-				//
-				// Case 2 - If the param is generic, the arg tells us the passed type:
-				// Def'n: `function F(a) a = a and a or 5; return a end`
-				// Call:  `F("s")`
-				// The passed type holds `"s"`. The body's assignment unions `5` to `a`,
-				// which is a copy, so it doesn't change what callers can pass.
-				return param.Type._tag === "meta"
-					? Widen(param.Type, arg)
-					: Narrow(arg, param.Type)
-			},
-		)(ctx1)
-		return Widen(call.Result, Type.MkUnion(...fn.Returns.map(x => x.Type)))(ctx2)
-	}
-}
-
-const solveConstraint = (c: Constraint): State<Solve.Solutions, void> => {
+/** Assignments and requirements only need solving once. */
+const solveConstraint = (c: Collect.Assign | Collect.Require): State<Solve.Solutions, void> => {
 	switch (c._tag) {
 	case "assign": return Widen(c.Left, c.Right)
-	case "call": return solveFunctionCall(c)
 	case "require": return Narrow(c.Type, c.Requirement)
 	}
 }
 
+// We defer function calls because a function body can
+// call other functions that haven't been declared yet.
+// TODO - There's probably a better way to do this,
+// maybe storing calls in a different data structure.
+const solveConstraints = (constraints: Array<Constraint>): State<Solve.Solving, void> =>
+	onSolutions(State.TraverseArray(
+		constraints.filter(c => c._tag !== "call"),
+		solveConstraint,
+	))
+
+// TODO - Haskell's lens library calls this `zoom`
+const onSolutions = (step: State<Solve.Solutions, unknown>): State<Solve.Solving, void> =>
+	State.Modify(ctx => ({
+		Instances: ctx.Instances,
+		Solutions: State.Exec(step, ctx.Solutions),
+		Solved: ctx.Solved,
+	}))
+
+/** Calls can change which functions another callee holds, so repeat until nothing changes. */
+const solveCalls_rec = (ctx: Solve.Solving): Solve.Solving => {
+	const step = State.TraverseArray(
+		ctx.Instances,
+		instance => State.TraverseArray(
+			instance.Constraints.filter(c => c._tag === "call"),
+			call => solveFunctionCall(call, instance),
+		),
+	)
+	const next = State.Exec(step, ctx)
+	return next === ctx ? ctx : solveCalls_rec(next)
+}
+
+/** Solves a call once for each function that its callee can hold. */
+const solveFunctionCall = (
+	call: Call,
+	caller: Solve.Instance,
+): State<Solve.Solving, void> => ctx => {
+	const callees = Pipe(
+		functionsIn(call.Callee, ctx.Solutions),
+		xs => xs.difference(Solve.GetSolved(call, ctx)),
+	)
+	const step = State.TraverseArray(
+		callees.values().toArray(),
+		(fn): State<Solve.Solving, void> => fn._tag === "unknown"
+			? onSolutions(Widen(call.Result, Type.Unknown))
+			: State.Bind(
+				findSignature(fn, call, caller),
+				signature => onSolutions(solveSignature(signature, call)),
+			),
+	)
+	return callees.size === 0
+		? [undefined, ctx]
+		: State.Bind(step, () => Solve.AddSolved(call, callees))(ctx)
+}
+
+const functionsIn = (
+	callee: Type.Unsolved,
+	solutions: Solve.Solutions,
+): Set<Solve.Func | Type.Unknown> => {
+	const held = (x: Type.UnsolvedSingle): Iterable<Type.UnsolvedSingle> => x._tag === "meta"
+		? Solve.Reachable(x, solutions).values()
+			.flatMap(mv => Solve.Lookup(mv.Id)(solutions)[0].Holds)
+		: [x]
+	// ex. `(f or g)()`
+	const members = callee._tag === "union" ? callee.Members : Set.Singleton(callee)
+	return Set.OfIterable(
+		members.values()
+		.flatMap(held)
+		.filter(x => x._tag === "function" || x._tag === "unknown")
+	)
+}
+
+/** Passes arguments to the params, and the results to the call. */
+const solveSignature = (signature: Solve.Signature, call: Call): State<Solve.Solutions, void> => State.Bind(
+	State.TraverseArray(
+		signature.Params,
+		// Arguments may be optional, in which case Lua defaults them to 'nil'.
+		(param, i) => Widen(param, call.Args[i] ?? Type.Nil),
+	),
+	() => Widen(call.Result, Type.MkUnion(...signature.Returns)),
+)
+
+/** A recursive call reuses the signature of the call that it's inside. */
+const findSignature = (
+	fn: Solve.Func,
+	call: Call,
+	caller: Solve.Instance,
+): State<Solve.Solving, Solve.Signature> => Option.Match_(
+	Option.OfNullable(caller.Enclosing.get(fn)),
+	{
+		onSome: signature => State.Pure<Solve.Solving, Solve.Signature>(signature),
+		onNone: () => State.Bind(
+			Instantiate(fn, call, caller),
+			x => State.Map(solveConstraints(x.Instance.Constraints), () => x.Signature),
+		),
+	},
+)
+
 export const Solve_Collected = (collected: Collect.Collected): Solve.Solutions => Pipe(
-	State.TraverseArray(collected.Constraints, solveConstraint),
-	a => State.Exec(a, Solve.Init(collected))
+	State.Exec(solveConstraints(collected.Constraints), Solve.Init(collected)),
+	solveCalls_rec,
+	ctx => ctx.Solutions,
 )

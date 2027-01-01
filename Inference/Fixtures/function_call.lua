@@ -21,15 +21,14 @@ Fn_Call_Num_IIFE_Id = (function(a) return a end)(1)
 
 local factory = function() return id end
 Fn_Call_Num_From_Factory = factory()(1)
---
--- TODO - this crashes. Implement this before or during generics
--- local function self_Return_Func(a)
--- 	local _ = a .. "x"
--- 	return a
--- end
--- Self_Return_Num = self_Return_Func(1)
--- Self_Return_Str = self_Return_Func("a")
---
--- function Fn_Call_Chain_1() return Fn_Call_Chain_2() end
--- function Fn_Call_Chain_2() return Fn_Call_Chain_3() end
--- function Fn_Call_Chain_3() return 1 end
+
+local function self_Return_Func(a)
+	local _ = a .. "x"
+	return a
+end
+Self_Return_Num = self_Return_Func(1)
+Self_Return_Str = self_Return_Func("a")
+
+function Fn_Call_Chain_1() return Fn_Call_Chain_2() end
+function Fn_Call_Chain_2() return Fn_Call_Chain_3() end
+function Fn_Call_Chain_3() return 1 end
