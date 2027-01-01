@@ -8,8 +8,17 @@ import { State } from "./Lib/State/pure.ts"
 import { Instantiate } from "./Instantiate.pure.ts"
 
 // ************ Types ************
-type env = ReadonlyMap<string, Type.Unsolved>
-const emptyEnv: env = new Map()
+type env = Readonly<{
+	/** Function scope depth. 0 is global. */
+	Level: number
+	Vars: globalThis.ReadonlyMap<string, Type.Unsolved>
+}>
+const emptyEnv: env = { Level: 0, Vars: new globalThis.Map() }
+
+const declareVar = (env: env, name: string, type: Type.Unsolved): env => ({
+	Level: env.Level,
+	Vars: new globalThis.Map([...env.Vars, [name, type]]),// TODO Dict.Set
+})
 
 type returns = Array<Type.FuncReturn<Type.MetaVariable>>
 type globalVar<MV> = Readonly<{
@@ -30,8 +39,7 @@ const collect_function_call = (
 	const [callee, ctx1] = collect_Expression(base, env)(ctx0)
 	// Constrain literals as narrowly as possible, and let the annotator widen.
 	const [argTypes, ctx2] = State.TraverseArray(args, arg => collect_Expression(arg, env))(ctx1)
-	// TODO - REMOVE BEFORE FLIGHT - 0 for depth is wrong
-	const [result, ctx3] = FreshMeta("call", 0)(ctx2)
+	const [result, ctx3] = FreshMeta("call", env.Level)(ctx2)
 	const [_, ctx4] = Constraint.Call(callee, argTypes, result)(ctx3)
 	return [result, ctx4]
 }
@@ -179,7 +187,7 @@ const collect_Expression = (node: N.Node, env: env): State<MetaContext, Type.Uns
 	case "FunctionDeclaration":// lhs = function() end
 		return collect_Func_Declaration(node, env)
 	case "Identifier":// lhs = b
-		return State.Pure(env.get(node.name) ?? Type.Unknown)
+		return State.Pure(env.Vars.get(node.name) ?? Type.Unknown)
 	case "IndexExpression":// lhs = t[i]
 		throw new Error("TODO IndexExpression")
 	case "LogicalExpression":// lhs = x and y
@@ -229,16 +237,14 @@ const collect_Func_Declaration = (
 	env: env,
 ): State<MetaContext, Type.Function<Type.MetaVariable>> => ctx => {
 	const params: Type.FuncParam<Type.MetaVariable>[] = []
-	let scope: env = env
+	let scope: env = { Level: env.Level + 1, Vars: env.Vars }
 	let hasVararg = false
 
 	for (const p of node.parameters) {
 		if (p.type === "VarargLiteral") { hasVararg = true; continue }
-		// Each parameter starts as a fresh metavariable; body usage solves it.
-		// TODO - REMOVE BEFORE FLIGHT - 0 for depth is wrong
-		const [meta, next] = FreshMeta("parameter", 0)(ctx)
+		const [meta, next] = FreshMeta("parameter", scope.Level)(ctx)
 		ctx = next
-		scope = new Map([...scope, [p.name, meta]])
+		scope = declareVar(scope, p.name, meta)
 		params.push({ Name: p.name, Type: meta })
 	}
 
@@ -290,16 +296,18 @@ const collect_Block_rec = (
 				if (variable.type !== "Identifier") continue
 
 				const [type, next] = Pipe(
-					init !== undefined ? collect_Expression(init, scope) : State.Pure<MetaContext, Type.Unsolved>(Type.Nil),
+					init !== undefined
+						? collect_Expression(init, scope)
+						: State.Pure<MetaContext, Type.Unsolved>(Type.Nil),
 					f => f(ctx),
 				)
 				ctx = next
-				scope = new Map([...scope, [variable.name, type]])
+				scope = declareVar(scope, variable.name, type)
 			}
 		} else if (stmt.type === "FunctionDeclaration" && stmt.isLocal && stmt.identifier !== null) {
 			const [type, next] = collect_Func_Declaration(stmt, scope)(ctx)
 			ctx = next
-			scope = new Map([...scope, [stmt.identifier.name, type]])
+			scope = declareVar(scope, stmt.identifier.name, type)
 		} else if (stmt.type === "IfStatement") {
 			for (const clause of stmt.clauses) {
 				if (clause.type !== "ElseClause")
@@ -357,7 +365,7 @@ export const Collect_File = (nodes: Array<N.Node>): State<MetaContext, Array<Glo
 					f => f(ctx),
 				)
 				ctx = next
-				scope = new Map([...scope, [variable.name, type]])
+				scope = declareVar(scope, variable.name, type)
 			}
 			break
 		case "AssignmentStatement":
@@ -380,7 +388,7 @@ export const Collect_File = (nodes: Array<N.Node>): State<MetaContext, Array<Glo
 			if (node.identifier === null) break
 			const [type, next] = collect_Func_Declaration(node, scope)(ctx)
 			ctx = next
-			scope = new Map([...scope, [node.identifier.name, type]])
+			scope = declareVar(scope, node.identifier.name, type)
 			if (!node.isLocal)
 				void globals.push({ Name: node.identifier.name, Type: type })
 			break
