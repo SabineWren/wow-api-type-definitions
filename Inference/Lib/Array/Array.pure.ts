@@ -71,6 +71,9 @@ export const Choose: {
 	<A, B>(chooser: (x: A, i: number) => Option<B>): (xs: Array<A>) => B[]
 } = CurryRev(Choose_)
 
+export const Distinct = <A>(as: Array<A>): A[] =>
+	[...new globalThis.Set(as)]
+
 export const Filter_ = <A>(xs:  Array<A>, pred: (a: A, i: number) => boolean): A[] => {
 	const out: A[] = []
 	for (let i=0; i < xs.length; i++) {

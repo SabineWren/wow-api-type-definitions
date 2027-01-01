@@ -1,6 +1,6 @@
 import { Array, Option } from "purity-seal"
 import * as Type from "./Tree/Type.type.ts"
-import { State } from "./Lib/State/pure.ts"
+import { Set, State } from "./Lib/pure.ts"
 import * as Solve from "./Solve.type.ts"
 
 // This shouldn't fail in a well-typed program.
@@ -126,7 +126,7 @@ const hold = (left: Type.MetaVariable, right: Type.UnsolvedSingle): State<Solve.
 		l => left === right || l.Holds.has(right)
 			? sequence()
 			: sequence(
-				Solve.Update(left.Id, { Holds: new globalThis.Set([...l.Holds, right]) }),
+				Solve.Update(left.Id, { Holds: Set.Append(l.Holds, right) }),
 				...l.FlowsInto.values().map(outer => Widen(outer, right)),
 				Option.Match(l.Needs, {
 					onNone: () => sequence(),
@@ -139,9 +139,7 @@ const flow = (inner: Type.MetaVariable, outer: Type.MetaVariable): State<Solve.S
 	State.Bind(Solve.Lookup(inner.Id), x => x.FlowsInto.has(outer)
 		? sequence()
 		: sequence(
-			Solve.Update(inner.Id, {
-				FlowsInto: new globalThis.Set([...x.FlowsInto, outer]),
-			}),
+			Solve.Update(inner.Id, { FlowsInto: Set.Append(x.FlowsInto, outer) }),
 			...x.Holds.values().map(held => Widen(outer, held)),
 		))
 

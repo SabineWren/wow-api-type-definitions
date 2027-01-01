@@ -4,8 +4,8 @@ import { Generalize } from "./Generalize.pure.ts"
 import * as Infer from "./Infer.pure.ts"
 import * as Collect from "./Collect.type.ts"
 import { Zonk } from "./Zonk.pure.ts"
-import { State } from "./Lib/State/pure.ts"
-import { Array, Option, Pipe } from "purity-seal"
+import { Array, Set, State } from "./Lib/pure.ts"
+import { Option, Pipe } from "purity-seal"
 
 const id = <A>(a: A): A => a
 const bracket = (a: string): string => "(" + a + ")"
@@ -186,8 +186,7 @@ const annotateMembers = (members: ReadonlySet<Type.SolvedSingle>): string[] => P
 		: a.Rank - b.Rank
 	),
 	xs => xs.map(x => x.Text),
-	// Different literals can share a base type.
-	xs => [...new Set(xs)],
+	Array.Distinct,// Different literals can share a base type.
 )
 
 const annotateType = (t: Type.Solved): string => {
@@ -219,7 +218,7 @@ const annotateType = (t: Type.Solved): string => {
 }
 
 const collectGenerics = (type: Type.Function<never>): string[] => {
-	const seen = new globalThis.Set<number>()
+	const seen = Set.Empty_Mut<number>()
 	const order: number[] = []
 	const walk = (t: Type.Solved): void => {
 		switch (t._tag) {

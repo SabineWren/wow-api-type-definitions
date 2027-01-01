@@ -1,5 +1,6 @@
-import { type Array, Pipe } from "purity-seal"
+import { Pipe } from "purity-seal"
 import { Intern } from "./Intern.pure.ts"
+import { Array, Set } from "../Lib/pure.ts"
 
 declare const boundVariableSymbol: unique symbol
 export type BvIndex = number & { readonly [boundVariableSymbol]: true }
@@ -132,7 +133,7 @@ export const MkClass = (name: string): Unsolved =>
 
 export const MkUnion = <MV extends never | MetaVariable>(...types: Array<TypeTerm<MV>>): TypeTerm<MV> => {
 	// Reference equality is okay because members are interned
-	const union = new Set<single<MV>>()
+	const union = Set.Empty_Mut<single<MV>>()
 	for (const t of types) {
 		if (t._tag === "union")
 			for (const m of t.Members)
@@ -188,11 +189,9 @@ export const Bind = <
 }
 
 /** Every distinct metavariable in a type, in the order they appear. */
-export const GetMetaVariables = (t: Unsolved): Array<MetaVariable> => Pipe(
-	to_array_rec(t),
-	xs => new Set(xs.values()),
-	xs => globalThis.Array.from(xs),
-)
+export const GetMetaVariables = (t: Unsolved): Array<MetaVariable> =>
+	Array.Distinct(to_array_rec(t))
+
 const to_array_rec = (t: Unsolved): Array<MetaVariable> => {
 	switch (t._tag) {
 	case "meta":

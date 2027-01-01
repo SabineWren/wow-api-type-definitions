@@ -5,7 +5,7 @@ import * as AST from "../Tree/AST.nodejs.ts"
 
 import { AnnotateFile } from "./pure.ts"
 
-await describe("Assignment", async () => {
+void describe("Assignment", async () => {
 	await it("Ignore locals", () => {
 		expect("").toEqual(AnnotateFile(Result.GetOrThrow(AST.Parse("local x"))))
 		expect("").toEqual(AnnotateFile(Result.GetOrThrow(AST.Parse("local x;"))))

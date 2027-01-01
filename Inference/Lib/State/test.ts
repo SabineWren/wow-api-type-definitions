@@ -2,7 +2,7 @@ import { describe, it } from "node:test"
 import { expect } from "expect"
 import { State } from "../pure.ts"
 
-await describe("State", async () => {
+void describe("State", async () => {
 	// Constructors
 	await it("Pure", () => {
 		const sa = State.Pure<number, string>("hello")
