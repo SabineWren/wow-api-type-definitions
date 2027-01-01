@@ -29,13 +29,16 @@ const addConstraint = (constraint: Constraint): State<MetaContext, void> =>
 	State.Modify(ctx => ({
 		Constraints: seqAppend(ctx.Constraints, constraint),
 		Entries: ctx.Entries,
+		Globals: ctx.Globals,
 		NextId: ctx.NextId,
 	}))
-const Require = (type: Type.Unsolved, requirement: Type.Unsolved): State<MetaContext, void> =>
-	addConstraint({ _tag: "require", Type: type, Requirement: requirement })
+const Assign = (left: Type.MetaVariable, right: Type.Unsolved): State<MetaContext, void> =>
+	addConstraint({ _tag: "assign", Left: left, Right: right })
 const Call = (callee: Type.Unsolved, argTypes: Array<Type.Unsolved>, mv: Type.MetaVariable): State<MetaContext, void> =>
 	addConstraint({ _tag: "call", Callee: callee, Args: argTypes, Result: mv })
-export const Constraint = { Require, Call }
+const Require = (type: Type.Unsolved, requirement: Type.Unsolved): State<MetaContext, void> =>
+	addConstraint({ _tag: "require", Type: type, Requirement: requirement })
+export const Constraint = { Assign, Call, Require }
 
 export type Origin = "call" | "global" | "local" | "parameter"
 export type MetaEntry = Readonly<{
@@ -59,11 +62,22 @@ export type MetaContext = Readonly<{
 	// We don't intern these, so there isn't a clearly better collection type.
 	Constraints: Array<Constraint>
 	Entries: globalThis.ReadonlyMap<number, MetaEntry>
+	Globals: globalThis.ReadonlyMap<string, Type.MetaVariable>
 	NextId: number
 }>
+export const Empty: MetaContext = {
+	Constraints: [],
+	Entries: new globalThis.Map(),
+	Globals: new globalThis.Map(),
+	NextId: 0,
+}
 
-export const Empty: MetaContext =
-	{ Constraints: [], Entries: new globalThis.Map(), NextId: 0 }
+const declareGlobal = (ctx: MetaContext, name: string, mv: Type.MetaVariable): MetaContext => ({
+	Constraints: ctx.Constraints,
+	Entries: ctx.Entries,
+	Globals: new globalThis.Map([...ctx.Globals, [name, mv]]),// TODO Dict.Set
+	NextId: ctx.NextId,
+})
 
 export const FreshMeta = (
 	origin: Origin,
@@ -79,9 +93,21 @@ export const FreshMeta = (
 	const next: MetaContext = {
 		Constraints: ctx.Constraints,
 		Entries: new globalThis.Map([...ctx.Entries, [ctx.NextId, entry]]),
+		Globals: ctx.Globals,
 		NextId: ctx.NextId + 1,
 	}
 	return [Type.MkMeta(ctx.NextId), next]
+}
+
+/** Get or Init a global's metavariable. */
+export const Global = (name: string): State<MetaContext, Type.MetaVariable> => ctx0 => {
+	const found = ctx0.Globals.get(name)
+	if (found !== undefined)
+		return [found, ctx0]
+	else {
+		const [mv, ctx1] = FreshMeta("global", 0)(ctx0)
+		return [mv, declareGlobal(ctx1, name, mv)]
+	}
 }
 
 /** Signpost - {@link MetaContext} and {@link Update}
@@ -92,6 +118,7 @@ export const Update = (id: number, change: Partial<MetaEntry>): State<MetaContex
 		Constraints: ctx.Constraints,
 		// TODO Dict.Set
 		Entries: new globalThis.Map([...ctx.Entries, [id, { ...entry, ...change }]]),
+		Globals: ctx.Globals,
 		NextId: ctx.NextId,
 	})))
 

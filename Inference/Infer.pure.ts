@@ -2,23 +2,29 @@ import { Option, Pipe } from "purity-seal"
 import { Array } from "./Lib/pure.ts"
 import * as N from "./Tree/AST.type.ts"
 import * as Type from "./Tree/Type.type.ts"
-import { type Call, Constraint, FreshMeta, Lookup, type MetaContext } from "./MetaContext.pure.ts"
+import { type Call, Constraint, FreshMeta, Global, Lookup, type MetaContext } from "./MetaContext.pure.ts"
 import { MergeParamOrReturnNames, Narrow, Widen } from "./Unify.pure.ts"
 import { State } from "./Lib/State/pure.ts"
 import { Instantiate } from "./Instantiate.pure.ts"
+
+const pairSwap = <A, B>([a, b]: Readonly<[A, B]>): [B, A] => [b, a]// TODO move to Lib
 
 // ************ Types ************
 type env = Readonly<{
 	/** Function scope depth. 0 is global. */
 	Level: number
-	Vars: globalThis.ReadonlyMap<string, Type.Unsolved>
+	Vars: globalThis.ReadonlyMap<string, Type.MetaVariable>
 }>
 const emptyEnv: env = { Level: 0, Vars: new globalThis.Map() }
 
-const declareVar = (env: env, name: string, type: Type.Unsolved): env => ({
+const declareVar = (env: env, name: string, mv: Type.MetaVariable): env => ({
 	Level: env.Level,
-	Vars: new globalThis.Map([...env.Vars, [name, type]]),// TODO Dict.Set
+	Vars: new globalThis.Map([...env.Vars, [name, mv]]),// TODO Dict.Set
 })
+const findVar = (env: env, name: string): State<MetaContext, Type.MetaVariable> => {
+	const local = env.Vars.get(name)
+	return local !== undefined ? State.Pure(local) : Global(name)
+}
 
 type returns = Array<Type.FuncReturn<Type.MetaVariable>>
 type globalVar<MV> = Readonly<{
@@ -187,7 +193,7 @@ const collect_Expression = (node: N.Node, env: env): State<MetaContext, Type.Uns
 	case "FunctionDeclaration":// lhs = function() end
 		return collect_Func_Declaration(node, env)
 	case "Identifier":// lhs = b
-		return State.Pure(env.Vars.get(node.name) ?? Type.Unknown)
+		return findVar(env, node.name)
 	case "IndexExpression":// lhs = t[i]
 		throw new Error("TODO IndexExpression")
 	case "LogicalExpression":// lhs = x and y
@@ -290,25 +296,40 @@ const collect_Block_rec = (
 
 	for (const stmt of body) {
 		if (stmt.type === "LocalStatement") {
+			// Edge case: reassignment - `local x = x` reads the outer `x`.
+			const outer = scope
 			for (let i = 0; i < stmt.variables.length; i++) {
 				const variable = stmt.variables[i]!
 				const init = stmt.init[i]
 				if (variable.type !== "Identifier") continue
 
-				const [type, next] = Pipe(
-					init !== undefined
-						? collect_Expression(init, scope)
-						: State.Pure<MetaContext, Type.Unsolved>(Type.Nil),
-					f => f(ctx),
-				)
-				ctx = next
-				scope = declareVar(scope, variable.name, type)
+				const [mv, next] = FreshMeta("local", scope.Level)(ctx)
+				scope = declareVar(scope, variable.name, mv)
+				// `local x` assigns nothing and defaults to nil.
+				ctx = init === undefined
+					? next
+					: State.Exec(collect_Assignment(mv, init, outer), next)
 			}
-		} else if (stmt.type === "FunctionDeclaration" && stmt.isLocal && stmt.identifier !== null) {
-			const [type, next] = collect_Func_Declaration(stmt, scope)(ctx)
-			ctx = next
-			scope = declareVar(scope, stmt.identifier.name, type)
-		} else if (stmt.type === "IfStatement") {
+		}
+		else if (stmt.type === "AssignmentStatement") {
+			for (let i = 0; i < stmt.variables.length; i++) {
+				const variable = stmt.variables[i]!
+				if (variable.type !== "Identifier") continue
+
+				const [mv, next] = findVar(scope, variable.name)(ctx)
+				ctx = State.Exec(collect_Assignment(mv, stmt.init[i], scope), next)
+			}
+		}
+		else if (stmt.type === "FunctionDeclaration" && stmt.identifier !== null) {
+			if (stmt.isLocal) {
+				const [mv, next] = FreshMeta("local", scope.Level)(ctx)
+				ctx = next
+				scope = declareVar(scope, stmt.identifier.name, mv)
+			}
+			const [mv, next] = findVar(scope, stmt.identifier.name)(ctx)
+			ctx = State.Exec(collect_Assignment(mv, stmt, scope), next)
+		}
+		else if (stmt.type === "IfStatement") {
 			for (const clause of stmt.clauses) {
 				if (clause.type !== "ElseClause")
 					ctx = State.Exec(collect_Expression(clause.condition, scope), ctx)
@@ -316,7 +337,11 @@ const collect_Block_rec = (
 				ctx = next
 				void all.push(...nested)
 			}
-		} else if (stmt.type === "ReturnStatement") {
+		}
+		else if (stmt.type === "CallStatement") {
+			ctx = State.Exec(collect_Expression(stmt.expression, scope), ctx)
+		}
+		else if (stmt.type === "ReturnStatement") {
 			const rs: Type.FuncReturn<Type.MetaVariable>[] = []
 			for (const arg of stmt.arguments) {
 				const [type, next] = collect_Expression(arg, scope)(ctx)
@@ -324,13 +349,26 @@ const collect_Block_rec = (
 				rs.push(arg.type === "Identifier" ? { Type: type, Name: arg.name } : { Type: type })
 			}
 			void all.push(rs)
-		} else {
+		}
+		else {
 			console.error("UNHANDLED FUNCTION BODY STATEMENT: " + stmt.type)
 		}
 	}
 
 	return [all, ctx]
 }
+
+/** @param right Multi-assignment implicitly assigns nil when missing value. */
+const collect_Assignment = (
+	left: Type.MetaVariable,
+	right: N.Node | undefined,
+	env: env,
+): State<MetaContext, void> => State.Bind(
+	right !== undefined
+		? collect_Expression(right, env)
+		: State.Pure<MetaContext, Type.Unsolved>(Type.Nil),
+	type => Constraint.Assign(left, type),
+)
 
 /** Whether every path explicitly returns. */
 const has_explicit_return_rec = (body: Array<N.Node>): boolean => body.some(stmt => {
@@ -345,58 +383,32 @@ const has_explicit_return_rec = (body: Array<N.Node>): boolean => body.some(stmt
 	}
 })
 
-export const Collect_File = (nodes: Array<N.Node>): State<MetaContext, Array<GlobalVarUnsolved>> => ctx => {
-	const globals: GlobalVarUnsolved[] = []
-	// Local scope needed for type constraints involving local functions/values
-	let scope: env = emptyEnv
+export const Collect_File = (
+	nodes: Array<N.Node>,
+): State<MetaContext, Array<GlobalVarUnsolved>> => ctx0 => {
+	const ctx1 = State.Exec(collect_Block_rec(nodes, emptyEnv), ctx0)
+	const globalNames = Pipe(
+		// This is safe because global names are unique.
+		ctx1.Globals.entries().map(pairSwap),
+		xs => new globalThis.Map(xs),
+	)
 
-	for (const node of nodes) {
-		switch (node.type) {
-		case "LocalStatement":
-			for (let i = 0; i < node.variables.length; i++) {
-				const variable = node.variables[i]!
-				const init = node.init[i]
-				if (variable.type !== "Identifier") continue
+	const assigned = new globalThis.Set(
+		ctx1.Constraints.values()
+			.drop(ctx0.Constraints.length)// Skip earlier files.
+			.filter(c => c._tag === "assign")
+			.map(c => c.Left)
+	)
 
-				const [type, next] = Pipe(
-					init !== undefined
-						? collect_Expression(init, scope)
-						: State.Pure<MetaContext, Type.Unsolved>(Type.Nil),
-					f => f(ctx),
-				)
-				ctx = next
-				scope = declareVar(scope, variable.name, type)
-			}
-			break
-		case "AssignmentStatement":
-			for (let i = 0; i < node.variables.length; i++) {
-				const variable = node.variables[i]!
-				const init = node.init[i]
-				if (variable.type !== "Identifier") continue
+	const globals: GlobalVarUnsolved[] = Array.Choose(
+		assigned.values().toArray(),// TODO should work with any iterable
+		(mv): Option<GlobalVarUnsolved> => Pipe(
+			Option.OfNullable(globalNames.get(mv)),// TODO Dict.Get
+			Option.Map(name => ({ Name: name, Type: mv })),
+		),
+	)
 
-				const [type, next] = Pipe(
-					init !== undefined
-						? collect_Expression(init, scope)
-						: State.Pure<MetaContext, Type.Unsolved>(Type.Nil),
-					f => f(ctx),
-				)
-				ctx = next
-				globals.push({ Name: variable.name, Type: type })
-			}
-			break
-		case "FunctionDeclaration": {
-			if (node.identifier === null) break
-			const [type, next] = collect_Func_Declaration(node, scope)(ctx)
-			ctx = next
-			scope = declareVar(scope, node.identifier.name, type)
-			if (!node.isLocal)
-				void globals.push({ Name: node.identifier.name, Type: type })
-			break
-		}
-		}
-	}
-
-	return [globals, ctx]
+	return [globals, ctx1]
 }
 
 // ************ Solve ************

@@ -49,3 +49,13 @@ y2 = nil
 ---@return A | string a
 ---@nodiscard
 function Assignment_To_Parameter(a) end
+
+---@return number | string b
+---@nodiscard
+function Assignment_Local_Reassigned() end
+
+---@type number
+Assignment_From_Function = 1
+
+---@return nil
+function Assignment_New_Global_In_Function() end

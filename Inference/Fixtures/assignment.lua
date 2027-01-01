@@ -27,3 +27,13 @@ function Assignment_To_Parameter(a)
 	if not a then a = "s" end
 	return a
 end
+
+function Assignment_Local_Reassigned()
+	local b = 1
+	b = "s"
+	return b
+end
+
+function Assignment_New_Global_In_Function()
+	Assignment_From_Function = 1
+end
