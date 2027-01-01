@@ -80,10 +80,14 @@ const intersectTypes = (a: Type.Unsolved, b: Type.Unsolved): Type.Unsolved => {
 const sequence = (...steps: State<Solve.Solutions, void>[]): State<Solve.Solutions, void> =>
 	State.Map(State.TraverseArray(steps, x => x), () => undefined)
 
+/** Makes `sub <: sup` true. */
+export const Constrain = (sub: Type.Unsolved, sup: Type.Unsolved): State<Solve.Solutions, void> =>
+	sup._tag === "meta" ? widen(sup, sub) : narrow(sub, sup)
+
 /** `left` can also hold `right`. */
-export const Widen = (left: Type.MetaVariable, right: Type.Unsolved): State<Solve.Solutions, void> => {
+const widen = (left: Type.MetaVariable, right: Type.Unsolved): State<Solve.Solutions, void> => {
 	if (right._tag === "union")
-		return sequence(...right.Members.values().map(x => Widen(left, x)))
+		return sequence(...right.Members.values().map(x => widen(left, x)))
 	else if (right._tag === "meta")
 		return State.Bind(
 			Solve.Lookup(left.Id),
@@ -97,11 +101,11 @@ export const Widen = (left: Type.MetaVariable, right: Type.Unsolved): State<Solv
 }
 
 /** `type` and everything it holds must be `needs`. */
-export const Narrow = (type: Type.Unsolved, needs: Type.Unsolved): State<Solve.Solutions, void> => {
+const narrow = (type: Type.Unsolved, needs: Type.Unsolved): State<Solve.Solutions, void> => {
 	if (needs._tag === "meta")
 		throw new Error("Unexpected metavariable constraint")
 	else if (type._tag === "union")
-		return sequence(...type.Members.values().map(x => Narrow(x, needs)))
+		return sequence(...type.Members.values().map(x => narrow(x, needs)))
 	else if (type._tag === "meta")
 		return State.Bind(Solve.Lookup(type.Id), x => {
 			const old = Option.Default(x.Needs, null)
@@ -110,7 +114,7 @@ export const Narrow = (type: Type.Unsolved, needs: Type.Unsolved): State<Solve.S
 				? sequence()
 				: sequence(
 					Solve.Update(type.Id, { Needs: Option.Some(narrowed) }),
-					...x.Holds.values().map(held => Narrow(held, narrowed)),
+					...x.Holds.values().map(held => narrow(held, narrowed)),
 				)
 		})
 	else {
@@ -127,10 +131,10 @@ const hold = (left: Type.MetaVariable, right: Type.UnsolvedSingle): State<Solve.
 			? sequence()
 			: sequence(
 				Solve.Update(left.Id, { Holds: Set.Append(l.Holds, right) }),
-				...l.FlowsInto.values().map(outer => Widen(outer, right)),
+				...l.FlowsInto.values().map(outer => widen(outer, right)),
 				Option.Match(l.Needs, {
 					onNone: () => sequence(),
-					onSome: needs => Narrow(right, needs),
+					onSome: needs => narrow(right, needs),
 				}),
 			),
 	)
@@ -140,7 +144,7 @@ const flow = (inner: Type.MetaVariable, outer: Type.MetaVariable): State<Solve.S
 		? sequence()
 		: sequence(
 			Solve.Update(inner.Id, { FlowsInto: Set.Append(x.FlowsInto, outer) }),
-			...x.Holds.values().map(held => Widen(outer, held)),
+			...x.Holds.values().map(held => widen(outer, held)),
 		))
 
 // TODO - DELETE THIS FUNCTION.

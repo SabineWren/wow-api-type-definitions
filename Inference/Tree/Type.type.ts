@@ -111,6 +111,8 @@ export const MkLiteral = (
 ): Literal =>
 	Intern({ _tag: "literal", BaseType: baseType, Value: value })
 
+export const False: Literal = MkLiteral("boolean", "false")
+
 export const MkTable = <MV extends never | MetaVariable>(
 	fields: Array<TableField<MV>>,
 	arrayElement?: TypeTerm<MV>,

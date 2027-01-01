@@ -3,16 +3,19 @@ import { type Array, State } from "./Lib/pure.ts"
 
 // ************ Constraints ************
 // TODO - move constraints to submodule
-export type Assign = Readonly<{
-	_tag: "assign"
-	Left: Type.MetaVariable
-	Right: Type.Unsolved
-}>
-/** ex. `x + 1` needs `x` to be a number. */
-export type Require = Readonly<{
-	_tag: "require"
-	Type: Type.Unsolved
-	Requirement: Type.Unsolved
+
+/** Subtype flows into Supertype. `<:` means "subtype of"
+* @example
+// local x = 5 -- 5 <: x      -- x is Sup: add 5 to Holds      (Widen)
+// x + 1       -- x <: number -- x is Sub: add number to Needs (Narrow)
+// Subtyping is transitive, so every element in Holds <: Needs
+// Holds <: x <: Needs
+//    5  <: x <: number
+*/
+export type Subtype = Readonly<{
+	_tag: "subtype"
+	Sub: Type.Unsolved
+	Sup: Type.Unsolved
 }>
 /** ex. `f(1)`. Result is what the call returns. */
 export type Call = Readonly<{
@@ -21,7 +24,14 @@ export type Call = Readonly<{
 	Args: Array<Type.Unsolved>
 	Result: Type.MetaVariable
 }>
-export type Constraint = Assign | Require | Call
+type logical = Readonly<{
+	Left: Type.Unsolved
+	Right: Type.Unsolved
+	Result: Type.MetaVariable
+}>
+export type And = logical & { readonly _tag: "and" }
+export type Or = logical & { readonly _tag: "or" }
+export type Constraint = And | Call | Or | Subtype
 
 const addConstraint = (constraint: Constraint): State<Collected, void> =>
 	State.Modify(ctx => ({
@@ -29,13 +39,16 @@ const addConstraint = (constraint: Constraint): State<Collected, void> =>
 		Globals: ctx.Globals,
 		Variables: ctx.Variables,
 	}))
-const Assign = (left: Type.MetaVariable, right: Type.Unsolved): State<Collected, void> =>
-	addConstraint({ _tag: "assign", Left: left, Right: right })
+const logical = (tag: "and" | "or") => (left: Type.Unsolved, right: Type.Unsolved, mv: Type.MetaVariable): State<Collected, void> =>
+	addConstraint({ _tag: tag, Left: left, Right: right, Result: mv })
+const And = logical("and")
 const Call = (callee: Type.Unsolved, argTypes: Array<Type.Unsolved>, mv: Type.MetaVariable): State<Collected, void> =>
 	addConstraint({ _tag: "call", Callee: callee, Args: argTypes, Result: mv })
-const Require = (type: Type.Unsolved, requirement: Type.Unsolved): State<Collected, void> =>
-	addConstraint({ _tag: "require", Type: type, Requirement: requirement })
-export const Constraint = { Assign, Call, Require }
+const Or = logical("or")
+const Subtype = (sub: Type.Unsolved, sup: Type.Unsolved): State<Collected, void> =>
+	addConstraint({ _tag: "subtype", Sub: sub, Sup: sup })
+
+export const Constraint = { And, Call, Or, Subtype }
 
 // ************ Variables ************
 export type Origin = "call" | "global" | "local" | "parameter"
@@ -48,7 +61,7 @@ export type SourceCodeMetaVariable = Readonly<{
 }>
 
 export type Collected = Readonly<{
-	// Order shouldn't matter because intersection commutes.
+	// Order shouldn't matter because union and intersection commute.
 	// We don't intern these, so there isn't a clearly better collection type.
 	Constraints: Array<Constraint>
 	Globals: globalThis.ReadonlyMap<string, Type.MetaVariable>

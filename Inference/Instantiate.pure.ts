@@ -116,9 +116,10 @@ const mentions_rec = (t: Type.Unsolved, variables: Set<Type.MetaVariable>): bool
 
 const typesOf = (c: Constraint): Array<Type.Unsolved> => {
 	switch (c._tag) {
-	case "assign": return [c.Left, c.Right]
+	case "and":
+	case "or": return [c.Left, c.Right, c.Result]
 	case "call": return [c.Callee, ...c.Args, c.Result]
-	case "require": return [c.Type, c.Requirement]
+	case "subtype": return [c.Sub, c.Sup]
 	}
 }
 
@@ -126,10 +127,12 @@ type rename = (mv: Type.MetaVariable) => Type.MetaVariable
 
 const renameConstraint = (c: Constraint, f: rename): Constraint => {
 	switch (c._tag) {
-	case "assign": return {
-		_tag: "assign",
-		Left: f(c.Left),
+	case "and":
+	case "or": return {
+		_tag: c._tag,
+		Left: Type.Map(c.Left, f),
 		Right: Type.Map(c.Right, f),
+		Result: f(c.Result),
 	}
 	case "call": return {
 		_tag: "call",
@@ -137,10 +140,10 @@ const renameConstraint = (c: Constraint, f: rename): Constraint => {
 		Args: c.Args.map(t => Type.Map(t, f)),
 		Result: f(c.Result),
 	}
-	case "require": return {
-		_tag: "require",
-		Type: Type.Map(c.Type, f),
-		Requirement: Type.Map(c.Requirement, f),
+	case "subtype": return {
+		_tag: "subtype",
+		Sub: Type.Map(c.Sub, f),
+		Sup: Type.Map(c.Sup, f),
 	}
 	}
 }

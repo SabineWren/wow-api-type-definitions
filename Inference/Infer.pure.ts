@@ -5,7 +5,7 @@ import * as Type from "./Tree/Type.type.ts"
 import * as Collect from "./Collect.type.ts"
 import { type Call, Constraint } from "./Collect.type.ts"
 import * as Solve from "./Solve.type.ts"
-import { MergeParamOrReturnNames, Narrow, Widen } from "./Unify.pure.ts"
+import { Constrain, MergeParamOrReturnNames } from "./Unify.pure.ts"
 import { Set, State } from "./Lib/pure.ts"
 import { Instantiate } from "./Instantiate.pure.ts"
 
@@ -65,7 +65,7 @@ const collect_Unary = (node: N.UnaryExpression, env: env): State<Collect.Collect
 			case "+":
 			case "++":
 			case "--":
-				const a = Constraint.Require(arg, Type.Number)
+				const a = Constraint.Subtype(arg, Type.Number)
 				return State.Map(a, () => Type.Number)
 			}
 		}
@@ -89,13 +89,13 @@ const collect_Binary = (node: N.BinaryExpression, env: env): State<Collect.Colle
 				if (comparisonOps.has(node.operator))
 					return State.Pure(Type.Boolean)
 				else if (node.operator === "..") {
-					const l = Constraint.Require(left, stringUnionOperand)
-					const r = Constraint.Require(right, stringUnionOperand)
+					const l = Constraint.Subtype(left, stringUnionOperand)
+					const r = Constraint.Subtype(right, stringUnionOperand)
 					return State.Bind(l, () => State.Map(r, () => Type.String))
 				}
 				else if (arithmeticOps.has(node.operator)) {
-					const l = Constraint.Require(left, Type.Number)
-					const r = Constraint.Require(right, Type.Number)
+					const l = Constraint.Subtype(left, Type.Number)
+					const r = Constraint.Subtype(right, Type.Number)
 					return State.Bind(l, () => State.Map(r, () => Type.Number))
 				}
 				else
@@ -103,6 +103,18 @@ const collect_Binary = (node: N.BinaryExpression, env: env): State<Collect.Colle
 			},
 		)
 	)
+
+const collect_Logical = (
+	node: N.LogicalExpression,
+	env: env,
+): State<Collect.Collected, Type.Unsolved> => ctx0 => {
+	const [left, ctx1] = collect_Expression(node.left, env)(ctx0)
+	const [right, ctx2] = collect_Expression(node.right, env)(ctx1)
+	const [result, ctx3] = Collect.FreshMeta("local", env.Level)(ctx2)
+	const constrain = node.operator === "or" ? Constraint.Or : Constraint.And
+	const [_, ctx4] = constrain(left, right, result)(ctx3)
+	return [result, ctx4]
+}
 
 const collect_Table_Constructor = (
 	node: N.TableConstructorExpression,
@@ -199,11 +211,7 @@ const collect_Expression = (node: N.Node, env: env): State<Collect.Collected, Ty
 	case "IndexExpression":// lhs = t[i]
 		throw new Error("TODO IndexExpression")
 	case "LogicalExpression":// x and y
-		// node.left
-		// node.operator
-		// node.right
-		// TODO LogicalExpression
-		return State.Pure(Type.Unknown)
+		return collect_Logical(node, env)
 	case "MemberExpression":// lhs = t.x
 		throw new Error("TODO MemberExpression")
 	case "TableConstructorExpression":// lhs = {}
@@ -265,7 +273,7 @@ const collect_Func_Declaration = (
 		void params.push({ Name: p.name, Type: passed })
 		const [mv, ctx2] = Collect.FreshMeta("local", scope.Level)(ctx1)
 		scope = declareVar(scope, p.name, mv)
-		ctx_mut = State.Exec(Constraint.Assign(mv, passed), ctx2)
+		ctx_mut = State.Exec(Constraint.Subtype(passed, mv), ctx2)
 	}
 
 	const [returned, ctx3] = collect_Func_Body(node.body, scope)(ctx_mut)
@@ -273,7 +281,7 @@ const collect_Func_Declaration = (
 	const [returns, ctx4] = State.TraverseArray(returned, r => State.Bind(
 		Collect.FreshMeta("local", scope.Level),
 		mv => State.Map(
-			Constraint.Assign(mv, r.Type),
+			Constraint.Subtype(r.Type, mv),
 			() => ({ Name: r.Name, Type: mv }),
 		),
 	))(ctx3)
@@ -340,8 +348,10 @@ const collect_Block_rec = (
 				const variable = stmt.variables[i]!
 				if (variable.type !== "Identifier") continue
 
-				const [mv, next] = findVar(scope, variable.name)(ctx)
-				ctx = State.Exec(collect_Assignment(mv, stmt.init[i], scope), next)
+				// TODO - this is over-complicated. Just make one assignment collector.
+				ctx = State.Exec(collect_Reassignment(variable.name, stmt.init[i], scope), ctx)
+				// const [mv, next] = findVar(scope, variable.name)(ctx)
+				// ctx = State.Exec(collect_Assignment(mv, stmt.init[i], scope), next)
 			}
 		}
 		else if (stmt.type === "FunctionDeclaration" && stmt.identifier !== null) {
@@ -350,8 +360,10 @@ const collect_Block_rec = (
 				ctx = next
 				scope = declareVar(scope, stmt.identifier.name, mv)
 			}
-			const [mv, next] = findVar(scope, stmt.identifier.name)(ctx)
-			ctx = State.Exec(collect_Assignment(mv, stmt, scope), next)
+			// TODO - this is over-complicated. Just make one assignment collector.
+			ctx = State.Exec(collect_Reassignment(stmt.identifier.name, stmt, scope), ctx)
+			// const [mv, next] = findVar(scope, stmt.identifier.name)(ctx)
+			// ctx = State.Exec(collect_Assignment(mv, stmt, scope), next)
 		}
 		else if (stmt.type === "IfStatement") {
 			for (const clause of stmt.clauses) {
@@ -391,7 +403,28 @@ const collect_Assignment = (
 	right !== undefined
 		? collect_Expression(right, env)
 		: State.Pure<Collect.Collected, Type.Unsolved>(Type.Nil),
-	type => Constraint.Assign(left, type),
+	type => Constraint.Subtype(type, left),
+)
+
+// TODO - Can we delete this, and just use one assignment?
+// We shouldn't have to special-case things like undeclared globals.
+const collect_Reassignment = (
+	name: string,
+	right: N.Node | undefined,
+	env: env,
+): State<Collect.Collected, void> => State.Bind(
+	findVar(env, name),
+	left => {
+		const isGlobal = !env.Vars.has(name)
+		// Edge case - A global function defined inside another function
+		// might not exist yet when something calls it.
+		return env.Level > 0 && isGlobal && right?.type === "FunctionDeclaration"
+			? State.Bind(
+				collect_Expression(right, env),
+				() => Constraint.Subtype(Type.Unknown, left),
+			)
+			: collect_Assignment(left, right, env)
+	},
 )
 
 /** Whether every path explicitly returns. */
@@ -420,8 +453,7 @@ export const Collect_File = (
 	const assigned = Set.OfIterable(
 		ctx1.Constraints.values()
 			.drop(ctx0.Constraints.length)// Skip earlier files.
-			.filter(c => c._tag === "assign")
-			.map(c => c.Left)
+			.flatMap(c => c._tag === "subtype" && c.Sup._tag === "meta" ? [c.Sup] : [])
 	)
 
 	const globals: GlobalVarUnsolved[] = Array.Choose(
@@ -435,24 +467,75 @@ export const Collect_File = (
 	return [globals, ctx1]
 }
 
-// ************ Solve ************
-/** Assignments and requirements only need solving once. */
-const solveConstraint = (c: Collect.Assign | Collect.Require): State<Solve.Solutions, void> => {
-	switch (c._tag) {
-	case "assign": return Widen(c.Left, c.Right)
-	case "require": return Narrow(c.Type, c.Requirement)
+/** Looks for variables that are never assigned.
+* @example
+// local a-- Soundly known to be `nil`
+// A-- Maybe it's nil, or maybe external code sets it.
+*/
+const assignMissing = (c: Collect.Collected): Collect.Collected => {
+	const assigned = Set.OfIterable(c.Constraints.values().flatMap(x => {
+		switch (x._tag) {
+		case "and":
+		case "or": return [x.Result]
+		case "call": return []
+		case "subtype": return x.Sup._tag === "meta" ? [x.Sup] : []
+		}
+	}))
+	const missing = c.Variables.entries()
+		.map(([id, x]) => ({ Left: Type.MkMeta(id), Origin: x.Origin }))
+		.filter(x => x.Origin === "global" || x.Origin === "local")
+		.filter(x => !assigned.has(x.Left))
+		.map((x): Constraint => ({
+			_tag: "subtype",
+			Sub: x.Origin === "local" ? Type.Nil : Type.Unknown,
+			Sup: x.Left,
+		}))
+	return {
+		Constraints: [...c.Constraints, ...missing],
+		Globals: c.Globals,
+		Variables: c.Variables,
 	}
 }
 
-// We defer function calls because a function body can
-// call other functions that haven't been declared yet.
-// TODO - There's probably a better way to do this,
-// maybe storing calls in a different data structure.
-const solveConstraints = (constraints: Array<Constraint>): State<Solve.Solving, void> =>
-	onSolutions(State.TraverseArray(
-		constraints.filter(c => c._tag !== "call"),
-		solveConstraint,
-	))
+// ************ Solve ************
+// TODO perf - Assignments and subtypes only need solving once.
+const solveConstraint = (c: Constraint, instance: Solve.Instance): State<Solve.Solving, void> => {
+	switch (c._tag) {
+	case "and": return solveLogical(c, keepFalsy)
+	case "call": return solveFunctionCall(c, instance)
+	case "or": return solveLogical(c, keepTruthy)
+	case "subtype": return onSolutions(Constrain(c.Sub, c.Sup))
+	}
+}
+
+const keepTruthy = (t: Type.UnsolvedSingle): Array<Type.UnsolvedSingle> =>
+	t === Type.Nil || t === Type.False ? [] : [t]
+
+const keepFalsy = (t: Type.UnsolvedSingle): Array<Type.UnsolvedSingle> => {
+	switch (t._tag) {
+	case "nil": return [t]
+	case "literal": return t === Type.False ? [t] : []
+	case "boolean": return [Type.False]
+	// Could be any type, so it could be either falsy value.
+	case "meta":
+	case "unknown": return [Type.Nil, Type.False]
+	default: return []
+	}
+}
+
+const solveLogical = (
+	c: Collect.And | Collect.Or,
+	keep: (left: Type.UnsolvedSingle) => Array<Type.UnsolvedSingle>,
+): State<Solve.Solving, void> => State.Bind(
+	State.Get<Solve.Solving>(),
+	ctx => {
+		const left = typesIn(c.Left, ctx.Solutions).flatMap(keep)
+		return onSolutions(State.TraverseArray(
+			[...left, c.Right],
+			t => Constrain(t, c.Result),
+		))
+	},
+)
 
 // TODO - Haskell's lens library calls this `zoom`
 const onSolutions = (step: State<Solve.Solutions, unknown>): State<Solve.Solving, void> =>
@@ -462,17 +545,22 @@ const onSolutions = (step: State<Solve.Solutions, unknown>): State<Solve.Solving
 		Solved: ctx.Solved,
 	}))
 
-/** Calls can change which functions another callee holds, so repeat until nothing changes. */
-const solveCalls_rec = (ctx: Solve.Solving): Solve.Solving => {
+// Solving one constraint can change what another reads.
+// We repeatedly solve until the solution stops changing.
+// TODO - This re-solves constraints that are already solved. Each subtype only
+// needs solving once, and the others only when a variable they read changes.
+const solveConstraints_rec = (ctx: Solve.Solving): Solve.Solving => {
 	const step = State.TraverseArray(
 		ctx.Instances,
 		instance => State.TraverseArray(
-			instance.Constraints.filter(c => c._tag === "call"),
-			call => solveFunctionCall(call, instance),
+			instance.Constraints,
+			c => solveConstraint(c, instance),
 		),
 	)
 	const next = State.Exec(step, ctx)
-	return next === ctx ? ctx : solveCalls_rec(next)
+	return next.Solutions === ctx.Solutions
+		? next
+		: solveConstraints_rec(next)
 }
 
 /** Solves a call once for each function that its callee can hold. */
@@ -487,7 +575,7 @@ const solveFunctionCall = (
 	const step = State.TraverseArray(
 		callees.values().toArray(),
 		(fn): State<Solve.Solving, void> => fn._tag === "unknown"
-			? onSolutions(Widen(call.Result, Type.Unknown))
+			? onSolutions(Constrain(Type.Unknown, call.Result))
 			: State.Bind(
 				findSignature(fn, call, caller),
 				signature => onSolutions(solveSignature(signature, call)),
@@ -498,7 +586,7 @@ const solveFunctionCall = (
 		: State.Bind(step, () => Solve.AddSolved(call, callees))(ctx)
 }
 
-const functionsIn = (
+const functionsIn1 = (
 	callee: Type.Unsolved,
 	solutions: Solve.Solutions,
 ): Set<Solve.Func | Type.Unknown> => {
@@ -515,15 +603,51 @@ const functionsIn = (
 	)
 }
 
-/** Passes arguments to the params, and the results to the call. */
-const solveSignature = (signature: Solve.Signature, call: Call): State<Solve.Solutions, void> => State.Bind(
-	State.TraverseArray(
-		signature.Params,
-		// Arguments may be optional, in which case Lua defaults them to 'nil'.
-		(param, i) => Widen(param, call.Args[i] ?? Type.Nil),
-	),
-	() => Widen(call.Result, Type.MkUnion(...signature.Returns)),
+const functionsIn = (
+	callee: Type.Unsolved,
+	solutions: Solve.Solutions,
+): Set<Solve.Func | Type.Unknown> => Set.OfIterable(
+	typesIn(callee, solutions)
+	// TODO - infer a function type for a parameter that gets called.
+	.map(x => x._tag === "meta" ? Type.Unknown : x)
+	.filter(x => x._tag === "function" || x._tag === "unknown")
 )
+/** Every type that `t` can be, following variables to what they hold. */
+const typesIn = (
+	t: Type.Unsolved,
+	solutions: Solve.Solutions,
+): IteratorObject<Type.UnsolvedSingle> => {
+	// ex. `(f or g)()`
+	const members = t._tag === "union" ? t.Members : Set.Singleton(t)
+	return members.values().flatMap(x =>
+		x._tag === "meta"
+			? Solve.Reachable(x, solutions).values()
+				.flatMap(mv => heldBy(mv, solutions))
+			: [x]
+	)
+}
+const heldBy = (
+	mv: Type.MetaVariable,
+	solutions: Solve.Solutions,
+): Iterable<Type.UnsolvedSingle> => {
+	const [{ Holds, Origin }, _] = Solve.Lookup(mv.Id)(solutions)
+	// An empty parameter could be any type, so it holds itself.
+	// ex. function And(a) return a and 1 end
+	return Origin === "parameter" && Holds.size === 0
+		? [mv]
+		: Holds.values().filter(x => x._tag !== "meta")
+}
+
+/** Passes arguments to the params, and the results to the call. */
+const solveSignature = (signature: Solve.Signature, call: Call): State<Solve.Solutions, void> =>
+	State.Bind(
+		State.TraverseArray(
+			signature.Params,
+			// Arguments may be optional, in which case Lua defaults them to 'nil'.
+			(param, i) => Constrain(call.Args[i] ?? Type.Nil, param),
+		),
+		() => Constrain(Type.MkUnion(...signature.Returns), call.Result),
+	)
 
 /** A recursive call reuses the signature of the call that it's inside. */
 const findSignature = (
@@ -533,16 +657,16 @@ const findSignature = (
 ): State<Solve.Solving, Solve.Signature> => Option.Match_(
 	Option.OfNullable(caller.Enclosing.get(fn)),
 	{
-		onSome: signature => State.Pure<Solve.Solving, Solve.Signature>(signature),
-		onNone: () => State.Bind(
-			Instantiate(fn, call, caller),
-			x => State.Map(solveConstraints(x.Instance.Constraints), () => x.Signature),
-		),
+		onSome: signature =>
+			State.Pure<Solve.Solving, Solve.Signature>(signature),
+		onNone: () =>
+			State.Map(Instantiate(fn, call, caller), x => x.Signature),
 	},
 )
 
 export const Solve_Collected = (collected: Collect.Collected): Solve.Solutions => Pipe(
-	State.Exec(solveConstraints(collected.Constraints), Solve.Init(collected)),
-	solveCalls_rec,
+	assignMissing(collected),
+	Solve.Init,
+	solveConstraints_rec,
 	ctx => ctx.Solutions,
 )
