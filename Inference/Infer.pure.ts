@@ -241,20 +241,28 @@ const collect_Expression = (node: N.Node, env: env): State<MetaContext, Type.Uns
 const collect_Func_Declaration = (
 	node: N.FunctionDeclaration,
 	env: env,
-): State<MetaContext, Type.Function<Type.MetaVariable>> => ctx => {
+): State<MetaContext, Type.Function<Type.MetaVariable>> => ctx0 => {
 	const params: Type.FuncParam<Type.MetaVariable>[] = []
 	let scope: env = { Level: env.Level + 1, Vars: env.Vars }
 	let hasVararg = false
+	let ctx_mut = ctx0
 
 	for (const p of node.parameters) {
-		if (p.type === "VarargLiteral") { hasVararg = true; continue }
-		const [meta, next] = FreshMeta("parameter", scope.Level)(ctx)
-		ctx = next
-		scope = declareVar(scope, p.name, meta)
-		params.push({ Name: p.name, Type: meta })
+		if (p.type === "VarargLiteral") {
+			hasVararg = true
+			continue
+		}
+
+		// Parameters are mutable, so their type can widen beyond the argument type.
+		// Lua passes by value, so a parameter is a local that starts as a copy.
+		const [passed, ctx1] = FreshMeta("parameter", scope.Level)(ctx_mut)
+		void params.push({ Name: p.name, Type: passed })
+		const [mv, ctx2] = FreshMeta("local", scope.Level)(ctx1)
+		scope = declareVar(scope, p.name, mv)
+		ctx_mut = State.Exec(Constraint.Assign(mv, passed), ctx2)
 	}
 
-	const [returns, next] = collect_Func_Body(node.body, scope)(ctx)
+	const [returns, next] = collect_Func_Body(node.body, scope)(ctx_mut)
 	return [Type.MkFunc(params, returns, hasVararg), next]
 }
 
