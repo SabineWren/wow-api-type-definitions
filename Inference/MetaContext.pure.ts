@@ -30,7 +30,6 @@ const addConstraint = (constraint: Constraint): State<MetaContext, void> =>
 		Constraints: seqAppend(ctx.Constraints, constraint),
 		Entries: ctx.Entries,
 		Globals: ctx.Globals,
-		NextId: ctx.NextId,
 	}))
 const Assign = (left: Type.MetaVariable, right: Type.Unsolved): State<MetaContext, void> =>
 	addConstraint({ _tag: "assign", Left: left, Right: right })
@@ -63,20 +62,17 @@ export type MetaContext = Readonly<{
 	Constraints: Array<Constraint>
 	Entries: globalThis.ReadonlyMap<number, MetaEntry>
 	Globals: globalThis.ReadonlyMap<string, Type.MetaVariable>
-	NextId: number
 }>
 export const Empty: MetaContext = {
 	Constraints: [],
 	Entries: new globalThis.Map(),
 	Globals: new globalThis.Map(),
-	NextId: 0,
 }
 
 const declareGlobal = (ctx: MetaContext, name: string, mv: Type.MetaVariable): MetaContext => ({
 	Constraints: ctx.Constraints,
 	Entries: ctx.Entries,
 	Globals: new globalThis.Map([...ctx.Globals, [name, mv]]),// TODO Dict.Set
-	NextId: ctx.NextId,
 })
 
 export const FreshMeta = (
@@ -90,13 +86,13 @@ export const FreshMeta = (
 		Needs: Option.None(),
 		FlowsInto: Set.Empty,
 	}
+	const id = ctx.Entries.size
 	const next: MetaContext = {
 		Constraints: ctx.Constraints,
-		Entries: new globalThis.Map([...ctx.Entries, [ctx.NextId, entry]]),
+		Entries: new globalThis.Map([...ctx.Entries, [id, entry]]),
 		Globals: ctx.Globals,
-		NextId: ctx.NextId + 1,
 	}
-	return [Type.MkMeta(ctx.NextId), next]
+	return [Type.MkMeta(id), next]
 }
 
 /** Get or Init a global's metavariable. */
@@ -119,7 +115,6 @@ export const Update = (id: number, change: Partial<MetaEntry>): State<MetaContex
 		// TODO Dict.Set
 		Entries: new globalThis.Map([...ctx.Entries, [id, { ...entry, ...change }]]),
 		Globals: ctx.Globals,
-		NextId: ctx.NextId,
 	})))
 
 export const Lookup = (id: number): State<MetaContext, MetaEntry> => ctx => {
