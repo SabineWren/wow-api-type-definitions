@@ -281,7 +281,9 @@ const collect_Func_Body = (
 		// We need to collapse all return statements into a single union.
 		// There's probably a more elegant way to do this.
 		// I tried a rank 1 reduction, but it allocates more unions.
-		const len = Math.max(...as.map(row => row.length))
+		//
+		// Minimum of `1` allows for an empty `return` statement.
+		const len = Math.max(1, ...as.map(row => row.length))
 		return globalThis.Array.from({ length: len }, (_, ci) => ({
 			Name: as
 				.map(row => row[ci]?.Name)

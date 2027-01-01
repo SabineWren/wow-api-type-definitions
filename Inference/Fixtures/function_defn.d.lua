@@ -3,6 +3,12 @@
 ---@return nil
 function F() end
 
+---@return nil
+function Bare_Return() end
+
+---@type nil
+Bare_Return_Result = nil
+
 ---@return number
 ---@nodiscard
 function G() end

@@ -27,3 +27,15 @@ Fn_Call_Num_From_Factory = 1
 --
 -- ---@type string
 -- Self_Return_Str = "a"
+
+-- ---@return number
+-- ---@nodiscard
+-- function Fn_Call_Chain_1() end
+
+-- ---@return number
+-- ---@nodiscard
+-- function Fn_Call_Chain_2() end
+
+-- ---@return number
+-- ---@nodiscard
+-- function Fn_Call_Chain_3() end

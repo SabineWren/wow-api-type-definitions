@@ -1,4 +1,8 @@
 function F() end
+
+function Bare_Return() return end
+Bare_Return_Result = Bare_Return()
+
 function G() return 42 end
 function H(a, b) return a end
 
