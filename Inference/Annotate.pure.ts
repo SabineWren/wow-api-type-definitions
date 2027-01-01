@@ -2,7 +2,7 @@ import type * as N from "./Tree/AST.type.ts"
 import type * as Type from "./Tree/Type.type.ts"
 import { Generalize } from "./Generalize.pure.ts"
 import * as Infer from "./Infer.pure.ts"
-import { Empty } from "./MetaContext.pure.ts"
+import * as Collect from "./Collect.type.ts"
 import { Zonk } from "./Zonk.pure.ts"
 import { State } from "./Lib/State/pure.ts"
 import { Array, Option, Pipe } from "purity-seal"
@@ -17,18 +17,17 @@ const is_All_Caps = (name: string): boolean => /^[A-Z][A-Z_0-9]*$/.test(name)
 * - Write all annotations.
 */
 export const AnnotateFiles = (files: Array<Array<N.Node>>): Option<string>[] => {
-	const [globalsPerFile, ctx] = Pipe(
-		State.Bind(
-			State.TraverseArray(files, Infer.Collect_File),
-			globals => State.Map(Infer.Solve_Constraints, () => globals),
-		),
-		a => State.Run(a, Empty),
+	const [globalsPerFile, collected] = Pipe(
+		State.TraverseArray(files, Infer.Collect_File),
+		a => State.Run(a, Collect.Empty),
 	)
+	const solutions = Infer.Solve_Collected(collected)
+
 	return Pipe(
 		globalsPerFile,
 		Array.Map(Array.Map((g: Infer.GlobalVarUnsolved): Infer.GlobalVarSolved => ({
 			Name: g.Name,
-			Type: Zonk(g.Type, ctx, Generalize(g, ctx)),
+			Type: Zonk(g.Type, solutions, Generalize(g, solutions)),
 		}))),
 		Array.Map((globals): Option<string> => globals.length === 0
 			? Option.None()

@@ -2,7 +2,9 @@ import { Option, Pipe } from "purity-seal"
 import { Array } from "./Lib/pure.ts"
 import * as N from "./Tree/AST.type.ts"
 import * as Type from "./Tree/Type.type.ts"
-import { type Call, Constraint, FreshMeta, Global, Lookup, type MetaContext } from "./MetaContext.pure.ts"
+import * as Collect from "./Collect.type.ts"
+import { type Call, Constraint } from "./Collect.type.ts"
+import * as Solve from "./Solve.type.ts"
 import { MergeParamOrReturnNames, Narrow, Widen } from "./Unify.pure.ts"
 import { State } from "./Lib/State/pure.ts"
 import { Instantiate } from "./Instantiate.pure.ts"
@@ -21,9 +23,9 @@ const declareVar = (env: env, name: string, mv: Type.MetaVariable): env => ({
 	Level: env.Level,
 	Vars: new globalThis.Map([...env.Vars, [name, mv]]),// TODO Dict.Set
 })
-const findVar = (env: env, name: string): State<MetaContext, Type.MetaVariable> => {
+const findVar = (env: env, name: string): State<Collect.Collected, Type.MetaVariable> => {
 	const local = env.Vars.get(name)
-	return local !== undefined ? State.Pure(local) : Global(name)
+	return local !== undefined ? State.Pure(local) : Collect.Global(name)
 }
 
 type returns = Array<Type.FuncReturn<Type.MetaVariable>>
@@ -41,19 +43,19 @@ const collect_function_call = (
 	base: N.FunctionCallBase,
 	args: Array<N.Rhs>,
 	env: env,
-): State<MetaContext, Type.Unsolved> => ctx0 => {
+): State<Collect.Collected, Type.Unsolved> => ctx0 => {
 	const [callee, ctx1] = collect_Expression(base, env)(ctx0)
 	// Constrain literals as narrowly as possible, and let the annotator widen.
 	const [argTypes, ctx2] = State.TraverseArray(args, arg => collect_Expression(arg, env))(ctx1)
-	const [result, ctx3] = FreshMeta("call", env.Level)(ctx2)
+	const [result, ctx3] = Collect.FreshMeta("call", env.Level)(ctx2)
 	const [_, ctx4] = Constraint.Call(callee, argTypes, result)(ctx3)
 	return [result, ctx4]
 }
 
-const collect_Unary = (node: N.UnaryExpression, env: env): State<MetaContext, Type.Boolean | Type.Number> =>
+const collect_Unary = (node: N.UnaryExpression, env: env): State<Collect.Collected, Type.Boolean | Type.Number> =>
 	State.Bind(
 		collect_Expression(node.argument, env),
-		(arg): State<MetaContext, Type.Boolean | Type.Number> => {
+		(arg): State<Collect.Collected, Type.Boolean | Type.Number> => {
 			switch (node.operator) {
 			// Any expression is "not-able" in Lua, so we can't refine the argument.
 			// However, we know the output is a boolean.
@@ -78,12 +80,12 @@ const arithmeticOps: ReadonlySet<N.BinaryOperator> = new Set(["+", "-", "*", "/"
 const comparisonOps: ReadonlySet<N.BinaryOperator> = new Set(["<", "<=", "==", "~=", ">=", ">"])
 const stringUnionOperand: Type.Unsolved = Type.MkUnion(Type.String, Type.Number)
 
-const collect_Binary = (node: N.BinaryExpression, env: env): State<MetaContext, Type.Unsolved> =>
+const collect_Binary = (node: N.BinaryExpression, env: env): State<Collect.Collected, Type.Unsolved> =>
 	State.Bind(
 		collect_Expression(node.left, env),
 		left => State.Bind(
 			collect_Expression(node.right, env),
-			(right): State<MetaContext, Type.Unsolved> => {
+			(right): State<Collect.Collected, Type.Unsolved> => {
 				if (comparisonOps.has(node.operator))
 					return State.Pure(Type.Boolean)
 				else if (node.operator === "..") {
@@ -105,7 +107,7 @@ const collect_Binary = (node: N.BinaryExpression, env: env): State<MetaContext, 
 const collect_Table_Constructor = (
 	node: N.TableConstructorExpression,
 	env: env,
-): State<MetaContext, Type.Unsolved> => (ctx): [Type.Unsolved, MetaContext] => {
+): State<Collect.Collected, Type.Unsolved> => (ctx): [Type.Unsolved, Collect.Collected] => {
 	// LuaLS infers `{ [foo()] = 5 }` as `Table` which is `{  }`
 	// There's probably a better way, but it means skipping TableKey fields is ok.
 	// LuaLS keeps literals like `{ [true] = 5 }`
@@ -172,7 +174,7 @@ const literalToType = (node: N.Literal): Type.Literal | Type.Nil => {
 // TODO - should all the 'collect' functions be collapsed into one recursive function?
 // This already handles state, which statements should update.
 /** Expressions return a value, so can form the RHS of assignments. */
-const collect_Expression = (node: N.Node, env: env): State<MetaContext, Type.Unsolved> => {
+const collect_Expression = (node: N.Node, env: env): State<Collect.Collected, Type.Unsolved> => {
 	switch (node.type) {
 	// ************ Function Call ************
 	case "CallExpression":// lhs1, lhs2 = f(), (function() end)()
@@ -241,7 +243,7 @@ const collect_Expression = (node: N.Node, env: env): State<MetaContext, Type.Uns
 const collect_Func_Declaration = (
 	node: N.FunctionDeclaration,
 	env: env,
-): State<MetaContext, Type.Function<Type.MetaVariable>> => ctx0 => {
+): State<Collect.Collected, Type.Function<Type.MetaVariable>> => ctx0 => {
 	const params: Type.FuncParam<Type.MetaVariable>[] = []
 	let scope: env = { Level: env.Level + 1, Vars: env.Vars }
 	let hasVararg = false
@@ -255,9 +257,9 @@ const collect_Func_Declaration = (
 
 		// Parameters are mutable, so their type can widen beyond the argument type.
 		// Lua passes by value, so a parameter is a local that starts as a copy.
-		const [passed, ctx1] = FreshMeta("parameter", scope.Level)(ctx_mut)
+		const [passed, ctx1] = Collect.FreshMeta("parameter", scope.Level)(ctx_mut)
 		void params.push({ Name: p.name, Type: passed })
-		const [mv, ctx2] = FreshMeta("local", scope.Level)(ctx1)
+		const [mv, ctx2] = Collect.FreshMeta("local", scope.Level)(ctx1)
 		scope = declareVar(scope, p.name, mv)
 		ctx_mut = State.Exec(Constraint.Assign(mv, passed), ctx2)
 	}
@@ -269,7 +271,7 @@ const collect_Func_Declaration = (
 const collect_Func_Body = (
 	body: Array<N.Node>,
 	env: env,
-): State<MetaContext, returns> => State.Map(
+): State<Collect.Collected, returns> => State.Map(
 	collect_Block_rec(body, env),
 	explicit_returns => {
 		// A no-return function implicitly returns Unit.
@@ -300,7 +302,7 @@ const collect_Func_Body = (
 const collect_Block_rec = (
 	body: Array<N.Node>,
 	env: env,
-): State<MetaContext, Array<returns>> => ctx => {
+): State<Collect.Collected, Array<returns>> => ctx => {
 	let scope = env
 	const all: returns[] = []
 
@@ -313,7 +315,7 @@ const collect_Block_rec = (
 				const init = stmt.init[i]
 				if (variable.type !== "Identifier") continue
 
-				const [mv, next] = FreshMeta("local", scope.Level)(ctx)
+				const [mv, next] = Collect.FreshMeta("local", scope.Level)(ctx)
 				scope = declareVar(scope, variable.name, mv)
 				// `local x` assigns nothing and defaults to nil.
 				ctx = init === undefined
@@ -332,7 +334,7 @@ const collect_Block_rec = (
 		}
 		else if (stmt.type === "FunctionDeclaration" && stmt.identifier !== null) {
 			if (stmt.isLocal) {
-				const [mv, next] = FreshMeta("local", scope.Level)(ctx)
+				const [mv, next] = Collect.FreshMeta("local", scope.Level)(ctx)
 				ctx = next
 				scope = declareVar(scope, stmt.identifier.name, mv)
 			}
@@ -373,10 +375,10 @@ const collect_Assignment = (
 	left: Type.MetaVariable,
 	right: N.Node | undefined,
 	env: env,
-): State<MetaContext, void> => State.Bind(
+): State<Collect.Collected, void> => State.Bind(
 	right !== undefined
 		? collect_Expression(right, env)
-		: State.Pure<MetaContext, Type.Unsolved>(Type.Nil),
+		: State.Pure<Collect.Collected, Type.Unsolved>(Type.Nil),
 	type => Constraint.Assign(left, type),
 )
 
@@ -395,7 +397,7 @@ const has_explicit_return_rec = (body: Array<N.Node>): boolean => body.some(stmt
 
 export const Collect_File = (
 	nodes: Array<N.Node>,
-): State<MetaContext, Array<GlobalVarUnsolved>> => ctx0 => {
+): State<Collect.Collected, Array<GlobalVarUnsolved>> => ctx0 => {
 	const ctx1 = State.Exec(collect_Block_rec(nodes, emptyEnv), ctx0)
 	const globalNames = Pipe(
 		// This is safe because global names are unique.
@@ -422,8 +424,8 @@ export const Collect_File = (
 }
 
 // ************ Solve ************
-const solveFunctionCall = (call: Call): State<MetaContext, void> => ctx0 => {
-	const [result, _] = Lookup(call.Result.Id)(ctx0)
+const solveFunctionCall = (call: Call): State<Solve.Solutions, void> => ctx0 => {
+	const [result, _] = Solve.Lookup(call.Result.Id)(ctx0)
 	const [fn, ctx1] = Instantiate(call.Callee, result.Level)(ctx0)
 
 
@@ -459,7 +461,7 @@ const solveFunctionCall = (call: Call): State<MetaContext, void> => ctx0 => {
 	}
 }
 
-const solveConstraint = (c: Constraint): State<MetaContext, void> => {
+const solveConstraint = (c: Constraint): State<Solve.Solutions, void> => {
 	switch (c._tag) {
 	case "assign": return Widen(c.Left, c.Right)
 	case "call": return solveFunctionCall(c)
@@ -467,7 +469,7 @@ const solveConstraint = (c: Constraint): State<MetaContext, void> => {
 	}
 }
 
-export const Solve_Constraints: State<MetaContext, void> = ctx => Pipe(
-	State.TraverseArray(ctx.Constraints, solveConstraint),
-	a => State.Map(a, () => undefined)(ctx),
+export const Solve_Collected = (collected: Collect.Collected): Solve.Solutions => Pipe(
+	State.TraverseArray(collected.Constraints, solveConstraint),
+	a => State.Exec(a, Solve.Init(collected))
 )

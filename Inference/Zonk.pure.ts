@@ -1,12 +1,12 @@
 import * as Type from "./Tree/Type.type.ts"
-import { Lookup, type MetaContext } from "./MetaContext.pure.ts"
 import { Option } from "purity-seal"
 import { Set } from "./Lib/pure.ts"
+import * as Solve from "./Solve.type.ts"
 
 /** Final zonking pass. If still unsolved, the type is unknown. */
 export const Zonk = (
 	t: Type.Unsolved,
-	ctx: MetaContext,
+	ctx: Solve.Solutions,
 	substitutions: globalThis.ReadonlyMap<Type.MvId, Type.BoundVariable>,
 ): Type.Solved =>
 	Type.Bind<Type.MetaVariable, never>(
@@ -16,7 +16,7 @@ export const Zonk = (
 
 /** Replaces solved metavariables with their solutions, and keeps the unsolved ones. */
 export const ApplySolutions = (
-	t: Type.Unsolved, ctx: MetaContext, seen: Set<Type.MetaVariable>,
+	t: Type.Unsolved, ctx: Solve.Solutions, seen: Set<Type.MetaVariable>,
 ): Type.Unsolved =>
 	Type.Bind(t, mv => {
 		const types = flatten_solutions_rec(mv, ctx, seen)
@@ -25,9 +25,9 @@ export const ApplySolutions = (
 
 /** Every type a variable can hold, including through other variables. */
 const flatten_solutions_rec = (
-	mv: Type.MetaVariable, ctx: MetaContext, seen: Set<Type.MetaVariable>,
+	mv: Type.MetaVariable, ctx: Solve.Solutions, seen: Set<Type.MetaVariable>,
 ): Array<Type.Unsolved> => {
-	const [entry] = Lookup(mv.Id)(ctx)
+	const [entry] = Solve.Lookup(mv.Id)(ctx)
 	const next = new globalThis.Set([...seen, mv])
 
 	// Edge case - a variable holds itself

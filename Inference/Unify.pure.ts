@@ -1,7 +1,7 @@
 import { Array, Option } from "purity-seal"
 import * as Type from "./Tree/Type.type.ts"
-import { Lookup, type MetaContext, Update } from "./MetaContext.pure.ts"
 import { State } from "./Lib/State/pure.ts"
+import * as Solve from "./Solve.type.ts"
 
 // This shouldn't fail in a well-typed program.
 const narrowUnion = (u: Type.UnsolvedUnion, x: Exclude<Type.Unsolved, Type.UnsolvedUnion>): Type.UnsolvedSingle => {
@@ -77,34 +77,39 @@ const intersectTypes = (a: Type.Unsolved, b: Type.Unsolved): Type.Unsolved => {
 		throw new Error("TODO disjoint concrete types. Implement a 'never' type.")
 }
 
-const sequence = (...steps: State<MetaContext, void>[]): State<MetaContext, void> =>
+const sequence = (...steps: State<Solve.Solutions, void>[]): State<Solve.Solutions, void> =>
 	State.Map(State.TraverseArray(steps, x => x), () => undefined)
 
 /** `left` can also hold `right`. */
-export const Widen = (left: Type.MetaVariable, right: Type.Unsolved): State<MetaContext, void> => {
+export const Widen = (left: Type.MetaVariable, right: Type.Unsolved): State<Solve.Solutions, void> => {
 	if (right._tag === "union")
 		return sequence(...right.Members.values().map(x => Widen(left, x)))
 	else if (right._tag === "meta")
-		return State.Bind(Lookup(left.Id), l => State.Bind(Lookup(right.Id), r =>
-			r.Level > l.Level ? flow(right, left) : hold(left, right)))
+		return State.Bind(
+			Solve.Lookup(left.Id),
+			l => State.Bind(
+				Solve.Lookup(right.Id),
+				r => r.Level > l.Level ? flow(right, left) : hold(left, right)
+			)
+		)
 	else
 		return hold(left, right)
 }
 
 /** `type` and everything it holds must be `needs`. */
-export const Narrow = (type: Type.Unsolved, needs: Type.Unsolved): State<MetaContext, void> => {
+export const Narrow = (type: Type.Unsolved, needs: Type.Unsolved): State<Solve.Solutions, void> => {
 	if (needs._tag === "meta")
 		throw new Error("Unexpected metavariable constraint")
 	else if (type._tag === "union")
 		return sequence(...type.Members.values().map(x => Narrow(x, needs)))
 	else if (type._tag === "meta")
-		return State.Bind(Lookup(type.Id), x => {
+		return State.Bind(Solve.Lookup(type.Id), x => {
 			const old = Option.Default(x.Needs, null)
 			const narrowed = old === null ? needs : intersectTypes(old, needs)
 			return narrowed === old
 				? sequence()
 				: sequence(
-					Update(type.Id, { Needs: Option.Some(narrowed) }),
+					Solve.Update(type.Id, { Needs: Option.Some(narrowed) }),
 					...x.Holds.values().map(held => Narrow(held, narrowed)),
 				)
 		})
@@ -115,13 +120,13 @@ export const Narrow = (type: Type.Unsolved, needs: Type.Unsolved): State<MetaCon
 	}
 }
 
-const hold = (left: Type.MetaVariable, right: Type.UnsolvedSingle): State<MetaContext, void> =>
+const hold = (left: Type.MetaVariable, right: Type.UnsolvedSingle): State<Solve.Solutions, void> =>
 	State.Bind(
-		Lookup(left.Id),
+		Solve.Lookup(left.Id),
 		l => left === right || l.Holds.has(right)
 			? sequence()
 			: sequence(
-				Update(left.Id, { Holds: new globalThis.Set([...l.Holds, right]) }),
+				Solve.Update(left.Id, { Holds: new globalThis.Set([...l.Holds, right]) }),
 				...l.FlowsInto.values().map(outer => Widen(outer, right)),
 				Option.Match(l.Needs, {
 					onNone: () => sequence(),
@@ -130,11 +135,13 @@ const hold = (left: Type.MetaVariable, right: Type.UnsolvedSingle): State<MetaCo
 			),
 	)
 
-const flow = (inner: Type.MetaVariable, outer: Type.MetaVariable): State<MetaContext, void> =>
-	State.Bind(Lookup(inner.Id), x => x.FlowsInto.has(outer)
+const flow = (inner: Type.MetaVariable, outer: Type.MetaVariable): State<Solve.Solutions, void> =>
+	State.Bind(Solve.Lookup(inner.Id), x => x.FlowsInto.has(outer)
 		? sequence()
 		: sequence(
-			Update(inner.Id, { FlowsInto: new globalThis.Set([...x.FlowsInto, outer]) }),
+			Solve.Update(inner.Id, {
+				FlowsInto: new globalThis.Set([...x.FlowsInto, outer]),
+			}),
 			...x.Holds.values().map(held => Widen(outer, held)),
 		))
 

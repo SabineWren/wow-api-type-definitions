@@ -1,9 +1,9 @@
 import * as Type from "./Tree/Type.type.ts"
 import { type GlobalVarUnsolved } from "./Infer.pure.ts"
-import type { MetaContext } from "./MetaContext.pure.ts"
 import { ApplySolutions } from "./Zonk.pure.ts"
 import { Array, Pipe } from "purity-seal"
 import { Set } from "./Lib/pure.ts"
+import * as Solve from "./Solve.type.ts"
 
 const empty: globalThis.ReadonlyMap<never, never> =
 	new globalThis.Map<never, never>()
@@ -16,7 +16,7 @@ G = id
 */
 export const Generalize = (
 	global: GlobalVarUnsolved,
-	ctx: MetaContext,
+	ctx: Solve.Solutions,
 ): globalThis.ReadonlyMap<Type.MvId, Type.BoundVariable> => {
 	const t = ApplySolutions(global.Type, ctx, Set.Empty)
 	if (t._tag === "function")
