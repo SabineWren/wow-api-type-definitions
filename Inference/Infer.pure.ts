@@ -113,7 +113,7 @@ const collect_Logical = (
 ): State<Collect.Collected, Type.Unsolved> => ctx0 => {
 	const [left, ctx1] = collect_Expression(node.left, env)(ctx0)
 	const [right, ctx2] = collect_Expression(node.right, env)(ctx1)
-	const [result, ctx3] = Collect.FreshMeta("local", env.Level)(ctx2)
+	const [result, ctx3] = Collect.FreshMeta("call", env.Level)(ctx2)
 	const constrain = node.operator === "or" ? Constraint.Or : Constraint.And
 	const [_, ctx4] = constrain(left, right, result)(ctx3)
 	return [result, ctx4]
@@ -345,10 +345,7 @@ const collect_Block_rec = (
 
 				const [mv, next] = Collect.FreshMeta("local", scope.Level)(ctx)
 				scope = declareVar(scope, variable.name, mv)
-				// `local x` assigns nothing and defaults to nil.
-				ctx = init === undefined
-					? next
-					: State.Exec(collect_Assignment(mv, init, outer), next)
+				ctx = State.Exec(collect_Assignment(mv, init, outer), next)
 			}
 		}
 		else if (stmt.type === "AssignmentStatement") {
@@ -509,17 +506,24 @@ const assignMissing = (c: Collect.Collected): Collect.Collected => {
 // TODO perf - Assignments and subtypes only need solving once.
 const solveConstraint = (c: Constraint, instance: Solve.Instance): State<Solve.Solving, void> => {
 	switch (c._tag) {
-	case "and": return solveLogical(c, keepFalsy)
+	case "and": return solveLogical(c, keepFalsy, keepTruthy)
 	case "call": return solveFunctionCall(c, instance)
-	case "or": return solveLogical(c, keepTruthy)
+	case "or": return solveLogical(c, keepTruthy, keepFalsy)
 	case "subtype": return onSolutions(Constrain(c.Sub, c.Sup))
 	}
 }
 
-const keepTruthy = (t: Type.UnsolvedSingle): Array<Type.UnsolvedSingle> =>
+/** See operator truthiness fixtures.
+* |       | keepLeft   | runsRight  |
+* |-------|------------|------------|
+* | `or`  | keepTruthy | keepFalsy  |
+* | `and` | keepFalsy  | keepTruthy |
+*/
+type keep = (t: Type.UnsolvedSingle) => Array<Type.UnsolvedSingle>
+const keepTruthy: keep = t =>
 	t === Type.Nil || t === Type.False ? [] : [t]
 
-const keepFalsy = (t: Type.UnsolvedSingle): Array<Type.UnsolvedSingle> => {
+const keepFalsy: keep = t => {
 	switch (t._tag) {
 	case "false":
 	case "nil": return [t]
@@ -531,17 +535,18 @@ const keepFalsy = (t: Type.UnsolvedSingle): Array<Type.UnsolvedSingle> => {
 }
 
 // TODO - This should probably use options instead of arrays.
-// The blocker is implementing a Seq.Choose function to use it.
-// flatMap is probably fine for now because it's all iterators.
+// The blocker is implementing enough Seq functions first.
 const solveLogical = (
 	c: Collect.And | Collect.Or,
-	keep: (left: Type.UnsolvedSingle) => Array<Type.UnsolvedSingle>,
+	keepLeft: keep,
+	runRight: keep,
 ): State<Solve.Solving, void> => State.Bind(
 	State.Get<Solve.Solving>(),
 	ctx => {
-		const left = typesIn(c.Left, ctx.Solutions).flatMap(keep)
+		const left = typesIn(c.Left, ctx.Solutions).toArray()
+		const right = left.some(a => runRight(a).length > 0) ? [c.Right] : []
 		return onSolutions(State.TraverseArray(
-			[...left, c.Right],
+			[...left.flatMap(keepLeft), ...right],
 			t => Constrain(t, c.Result),
 		))
 	},
@@ -596,23 +601,6 @@ const solveFunctionCall = (
 		: State.Bind(step, () => Solve.AddSolved(call, callees))(ctx)
 }
 
-const functionsIn1 = (
-	callee: Type.Unsolved,
-	solutions: Solve.Solutions,
-): Set<Solve.Func | Type.Unknown> => {
-	const held = (x: Type.UnsolvedSingle): Iterable<Type.UnsolvedSingle> => x._tag === "meta"
-		? Solve.Reachable(x, solutions).values()
-			.flatMap(mv => Solve.Lookup(mv.Id)(solutions)[0].Holds)
-		: [x]
-	// ex. `(f or g)()`
-	const members = callee._tag === "union" ? callee.Members : Set.Singleton(callee)
-	return Set.OfIterable(
-		members.values()
-		.flatMap(held)
-		.filter(x => x._tag === "function" || x._tag === "unknown")
-	)
-}
-
 const functionsIn = (
 	callee: Type.Unsolved,
 	solutions: Solve.Solutions,
@@ -636,16 +624,31 @@ const typesIn = (
 			: [x]
 	)
 }
+/**
+* It's common to default-initialize globals, which we need to special-case.
+* We kludged this in with some `Nil` magic T.T:
+* See {@link solveLogical}, {@link keep}, and {@link heldBy}
+* @example
+* A = A or 5
+*/
 const heldBy = (
 	mv: Type.MetaVariable,
 	solutions: Solve.Solutions,
 ): Iterable<Type.UnsolvedSingle> => {
-	const [{ Holds, Origin }, _] = Solve.Lookup(mv.Id)(solutions)
+	const [s, _] = Solve.Lookup(mv.Id)(solutions)
+
 	// An empty parameter could be any type, so it holds itself.
 	// ex. function And(a) return a and 1 end
-	return Origin === "parameter" && Holds.size === 0
-		? [mv]
-		: Holds.values().filter(x => x._tag !== "meta")
+	if (s.Origin === "parameter" && s.Holds.size === 0)
+		return [mv]
+	else {
+		/** A global may not be assigned yet. See {@link keep}. */
+		const held = s.Holds.values().filter(x => x._tag !== "meta")
+		if (s.Origin === "global")
+			return [...held, Type.Nil]
+		else
+			return held
+	}
 }
 
 /** Passes arguments to the params, and the results to the call. */
