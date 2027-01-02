@@ -1,13 +1,19 @@
 ---@meta
 
----@type boolean | number
-Or_Default_Num = nil
-
 ---@generic A
----@param a A
+---@param a A | nil | false
 ---@return A | number
 ---@nodiscard
-function Or_Param(a) end
+function Get_Or_Default_Num(a) end
+
+---@type number
+Get_Or_Default_Num_False = nil
+
+---@type number
+Get_Or_Default_Num_Nil = nil
+
+---@type string
+Get_Or_Default_Num_Str = nil
 
 ---@param a nil | false | number
 ---@return number

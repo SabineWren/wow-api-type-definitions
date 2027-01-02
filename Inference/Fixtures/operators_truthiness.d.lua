@@ -19,7 +19,7 @@ function Str_And_Num(a, b) end
 function Num_And_Nil(a) end
 
 ---@param a number
----@return boolean
+---@return false
 ---@nodiscard
 function Num_And_False(a) end
 
@@ -84,7 +84,7 @@ function Num_Or_Str(a, b) end
 
 ---@param a number
 ---@param b number | string
----@return number | string
+---@return string
 ---@nodiscard
 function Str_Or_Num(a, b) end
 
@@ -154,7 +154,7 @@ function Num_Or_Bool(a) end
 function Nil_Or_Bool(a) end
 
 -- ************ Short Circuiting ************
----@type nil | number
+---@type nil
 Eager_And_Unassigned = nil
 
 ---@type nil | false | number

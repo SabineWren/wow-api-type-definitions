@@ -43,12 +43,6 @@ function Num_And_Bool(a) return (a + 1) and (a == 1) end
 function Nil_And_Bool(a) return nil and (a == 1) end
 
 -- ************ or: Truthy, Truthy ************
--- TODO - string union here doesn't work well for this
--- test because it promotes numbers. Need to implement more
--- operators so that we can force more types:
--- force string: `a < ""`
--- force table: `a.field = value`
--- force function (of unknown type): `a()`
 function Num_Or_Str(a, b) return (a + 1) or (b .. "s") end
 function Str_Or_Num(a, b) return (b .. "s") or (a + 1) end
 

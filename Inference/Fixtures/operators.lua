@@ -1,11 +1,9 @@
 -- `or` never returns a nil or false from its left side.
-local function default_num(a)
-	a = a or 5
-	return a
-end
-Or_Default_Num = default_num(false)
+local function Get_Or_Default_Num(a) return a or 5 end
 
-function Or_Param(a) return a or 5 end
+Get_Or_Default_Num_False = Get_Or_Default_Num(false)
+Get_Or_Default_Num_Nil = Get_Or_Default_Num(nil)
+Get_Or_Default_Num_Str = Get_Or_Default_Num("s")
 
 -- The constraints from `+` distribute across the `or`
 function Or_Add(a) return (a or 5) + 1 end
