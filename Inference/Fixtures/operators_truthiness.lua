@@ -81,3 +81,40 @@ Eager_Or_Undeclared_Call = Undeclared_Func() or 5
 
 Eager_Fun_And_Fun = f and g
 Eager_Fun_Or_Fun = f or g
+
+-- ************ Edge Cases ************
+-- An unsound but common pattern to initialize global variables.
+Or_Global_Default = Or_Global_Default or 5
+
+-- This is sound, so we can fully widen the type to include `nil`.
+function Local_Starts_As_Nil()
+	local x
+	x = 5
+	x = "s"
+	return x
+end
+
+-- `or` doesn't locally narrow a variable's type.
+-- `cache` can be nil, even though this never returns nil.
+local cache
+function Or_Lazy_Cache()
+	cache = cache or 5
+	return cache
+end
+
+function Or_Maybe_Assigned(a)
+	local x
+	if a == 1 then x = 5 end
+	return x or "s"
+end
+
+function And_Maybe_Assigned(a)
+	local x
+	if a == 1 then x = 5 end
+	return x and "s"
+end
+
+-- Never returns, so there's nothing to infer.
+function Or_Endless_Recursion(a)
+	return Or_Endless_Recursion(a) or 5
+end

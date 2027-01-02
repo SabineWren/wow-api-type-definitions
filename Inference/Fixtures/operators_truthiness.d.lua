@@ -181,3 +181,33 @@ function Eager_Fun_And_Fun() end
 ---@return number
 ---@nodiscard
 function Eager_Fun_Or_Fun() end
+
+-- ************ Edge Cases ************
+---@type number
+Or_Global_Default = 5
+
+---@return nil | number | string x
+---@nodiscard
+function Local_Starts_As_Nil() end
+
+---@return nil | number cache
+---@nodiscard
+function Or_Lazy_Cache() end
+
+---@generic A
+---@param a A
+---@return number | string
+---@nodiscard
+function Or_Maybe_Assigned(a) end
+
+---@generic A
+---@param a A
+---@return nil | string
+---@nodiscard
+function And_Maybe_Assigned(a) end
+
+---@generic A
+---@param a A
+---@return unknown
+---@nodiscard
+function Or_Endless_Recursion(a) end
