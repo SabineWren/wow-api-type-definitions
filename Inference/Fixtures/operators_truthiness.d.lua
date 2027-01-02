@@ -184,7 +184,13 @@ function Eager_Fun_Or_Fun() end
 
 -- ************ Edge Cases ************
 ---@type number
-Or_Global_Default = 5
+Or_Global_Init = 5
+
+---@type nil | number
+Or_Global_Cleared = nil
+
+---@type nil | number
+Or_Global_Explicit_Nil = nil
 
 ---@return nil | number | string x
 ---@nodiscard

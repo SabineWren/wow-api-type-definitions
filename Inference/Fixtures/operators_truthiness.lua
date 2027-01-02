@@ -84,7 +84,13 @@ Eager_Fun_Or_Fun = f or g
 
 -- ************ Edge Cases ************
 -- An unsound but common pattern to initialize global variables.
-Or_Global_Default = Or_Global_Default or 5
+Or_Global_Init = Or_Global_Init or 5
+
+Or_Global_Cleared = Or_Global_Cleared or 5
+Or_Global_Cleared = nil
+
+Or_Global_Explicit_Nil = nil
+Or_Global_Explicit_Nil = Or_Global_Explicit_Nil or 5
 
 -- This is sound, so we can fully widen the type to include `nil`.
 function Local_Starts_As_Nil()
