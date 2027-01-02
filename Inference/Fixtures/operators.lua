@@ -1,6 +1,5 @@
 -- `or` never returns a nil or false from its left side.
-local function Get_Or_Default_Num(a) return a or 5 end
-
+function Get_Or_Default_Num(a) return a or 2 end
 Get_Or_Default_Num_False = Get_Or_Default_Num(false)
 Get_Or_Default_Num_Nil = Get_Or_Default_Num(nil)
 Get_Or_Default_Num_Str = Get_Or_Default_Num("s")

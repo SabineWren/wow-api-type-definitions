@@ -29,7 +29,7 @@ function Num_And_False(a) end
 function Nil_And_Num(a) end
 
 ---@param a number
----@return boolean
+---@return false
 ---@nodiscard
 function False_And_Num(a) end
 
@@ -37,7 +37,7 @@ function False_And_Num(a) end
 ---@return nil
 function Nil_And_False() end
 
----@return boolean
+---@return false
 ---@nodiscard
 function False_And_Nil() end
 
@@ -55,7 +55,7 @@ function Bool_And_Nil(a) end
 
 ---@generic A
 ---@param a A
----@return boolean
+---@return false
 ---@nodiscard
 function Bool_And_False(a) end
 
@@ -111,7 +111,7 @@ function Nil_Or_Num(a) end
 function False_Or_Num(a) end
 
 -- ************ or: Falsy, Falsy ************
----@return boolean
+---@return false
 ---@nodiscard
 function Nil_Or_False() end
 
@@ -160,7 +160,7 @@ Eager_And_Unassigned = nil
 ---@type nil | false | number
 Eager_And_Undeclared = nil
 
----@type unknown
+---@type nil | false | number
 Eager_And_Undeclared_Call = nil
 
 ---@type number

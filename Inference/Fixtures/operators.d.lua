@@ -1,19 +1,19 @@
 ---@meta
 
 ---@generic A
----@param a A | nil | false
+---@param a nil | A | false
 ---@return A | number
 ---@nodiscard
 function Get_Or_Default_Num(a) end
 
 ---@type number
-Get_Or_Default_Num_False = nil
+Get_Or_Default_Num_False = 2
 
 ---@type number
-Get_Or_Default_Num_Nil = nil
+Get_Or_Default_Num_Nil = 2
 
 ---@type string
-Get_Or_Default_Num_Str = nil
+Get_Or_Default_Num_Str = "s"
 
 ---@param a nil | false | number
 ---@return number
