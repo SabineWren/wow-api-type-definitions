@@ -157,11 +157,13 @@ function Nil_Or_Bool(a) end
 ---@type nil
 Eager_And_Unassigned = nil
 
----@type nil | false | number
-Eager_And_Undeclared = nil
+---@return nil | false | number
+---@nodiscard
+function Eager_And_Undeclared() end
 
----@type nil | false | number
-Eager_And_Undeclared_Call = nil
+---@return nil | false | number
+---@nodiscard
+function Eager_And_Undeclared_Call() end
 
 ---@type number
 Eager_Or_Unassigned = 5

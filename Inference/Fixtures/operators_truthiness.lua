@@ -72,8 +72,8 @@ local g = function() return "s" end
 local unassigned
 
 Eager_And_Unassigned = unassigned and 5
-Eager_And_Undeclared = Undeclared_Var and 5
-Eager_And_Undeclared_Call = Undeclared_Func() and 5
+Eager_And_Undeclared = function() return Undeclared_Var and 5 end
+Eager_And_Undeclared_Call = function() return Undeclared_Func() and 5 end
 
 Eager_Or_Unassigned = unassigned or 5
 Eager_Or_Undeclared = Undeclared_Var or 5
