@@ -52,10 +52,13 @@ const collect_function_call = (
 	return [result, ctx4]
 }
 
-const collect_Unary = (node: N.UnaryExpression, env: env): State<Collect.Collected, Type.Boolean | Type.Number> =>
+// This used to narrow the type to `boolean` or `number` because we can.
+// That's a bit inconvenient now that boolean is a union of atomics.
+// We could special-case booleans if we ever want a narrower return type.
+const collect_Unary = (node: N.UnaryExpression, env: env): State<Collect.Collected, Type.Unsolved> =>
 	State.Bind(
 		collect_Expression(node.argument, env),
-		(arg): State<Collect.Collected, Type.Boolean | Type.Number> => {
+		(arg): State<Collect.Collected, Type.Unsolved> => {
 			switch (node.operator) {
 			// Any expression is "not-able" in Lua, so we can't refine the argument.
 			// However, we know the output is a boolean.
@@ -172,9 +175,14 @@ const collect_Table_Constructor = (
 	return [Type.MkTable(fields, arrayField), ctx]
 }
 
-const literalToType = (node: N.Literal): Type.Literal | Type.Nil => {
+const literalToType = (node: N.Literal): Type.UnsolvedFlat => {
 	switch (node.type) {
-	case "BooleanLiteral": return Type.MkLiteral("boolean", node.value ? "true" : "false")
+	case "BooleanLiteral": {
+		switch (node.value) {
+		case true: return Type.True
+		case false: return Type.False
+		}
+	}
 	case "NilLiteral": return Type.Nil
 	case "NumericLiteral": return Type.MkLiteral("number", node.raw)
 	case "StringLiteral": return Type.MkLiteral("string", node.raw)
@@ -513,9 +521,8 @@ const keepTruthy = (t: Type.UnsolvedSingle): Array<Type.UnsolvedSingle> =>
 
 const keepFalsy = (t: Type.UnsolvedSingle): Array<Type.UnsolvedSingle> => {
 	switch (t._tag) {
+	case "false":
 	case "nil": return [t]
-	case "literal": return t === Type.False ? [t] : []
-	case "boolean": return [Type.False]
 	// Could be any type, so it could be either falsy value.
 	case "meta":
 	case "unknown": return [Type.Nil, Type.False]
@@ -523,6 +530,9 @@ const keepFalsy = (t: Type.UnsolvedSingle): Array<Type.UnsolvedSingle> => {
 	}
 }
 
+// TODO - This should probably use options instead of arrays.
+// The blocker is implementing a Seq.Choose function to use it.
+// flatMap is probably fine for now because it's all iterators.
 const solveLogical = (
 	c: Collect.And | Collect.Or,
 	keep: (left: Type.UnsolvedSingle) => Array<Type.UnsolvedSingle>,

@@ -1,11 +1,12 @@
 import type * as N from "./Tree/AST.type.ts"
-import type * as Type from "./Tree/Type.type.ts"
+import * as Type from "./Tree/Type.type.ts"
 import { Generalize } from "./Generalize.pure.ts"
 import * as Infer from "./Infer.pure.ts"
 import * as Collect from "./Collect.type.ts"
 import { Zonk } from "./Zonk.pure.ts"
 import { Array, Set, State } from "./Lib/pure.ts"
 import { Option, Pipe } from "purity-seal"
+import { isBoolean } from "effect/Predicate"
 
 const id = <A>(a: A): A => a
 const bracket = (a: string): string => "(" + a + ")"
@@ -72,16 +73,20 @@ const annotateAssignment = (
 ): string =>
 	is_All_Caps(name) && (
 		type._tag === "literal"
+		|| type._tag === "true"
+		|| type._tag === "false"
 		|| type._tag === "table" && type.Fields.length > 0
 	)
 		? `${name} = ${literalValue(type)}`
 		: [
-			`---@type ${annotateType(type)}`,
+			`---@type ${annotateType(widenBoolean(type))}`,
 			`${name} = ${assignmentValue(type)}`,
 		].join("\n")
 
-const literalValue = (type: Type.Literal | Type.Table<never>): string => {
+const literalValue = (type: Type.False | Type.Literal | Type.Table<never> | Type.True): string => {
 	switch (type._tag) {
+	case "false":
+	case "true": return type._tag
 	case "literal": return type.Value
 	case "table": return annotateTableValue(type)
 	}
@@ -126,16 +131,27 @@ const annotateWrapFuncUnion = (t: Type.Solved): string => Pipe(
 	) ? bracket : id,
 )
 
+
+const widenBoolean = (() => {
+	const rec_once = (t: Type.SolvedSingle): Type.Solved =>
+		t === Type.True || t === Type.False ? Type.Boolean : t
+
+	return (t: Type.Solved): Type.Solved =>
+		t._tag === "union"
+			? Type.MkUnion(...t.Members.values().map(rec_once))
+			: rec_once(t)
+})()
+
 const annotateTableType = (t: Type.Table<never>): string => {
 	if (t.Fields.length === 0 && t.ArrayElement !== undefined)
-		return `${annotateWrapFuncUnion(t.ArrayElement)}[]`
+		return `${annotateWrapFuncUnion(widenBoolean(t.ArrayElement))}[]`
 	else {
 		const fields = t.Fields
-			.map(f => `${annotateFieldKey(f.Name)}: ${annotateWrapFunc(f.Type)}`)
+			.map(f => `${annotateFieldKey(f.Name)}: ${annotateWrapFunc(widenBoolean(f.Type))}`)
 
 		// `[integer]` is LuaLS's equivalent to TypeScript's `[key: number]`
 		if (t.ArrayElement !== undefined) {
-			void fields.push(`[integer]: ${annotateWrapFuncUnion(t.ArrayElement)}`)
+			void fields.push(`[integer]: ${annotateWrapFuncUnion(widenBoolean(t.ArrayElement))}`)
 		}
 
 		return `{ ${fields.join(", ")} }`
@@ -144,6 +160,9 @@ const annotateTableType = (t: Type.Table<never>): string => {
 
 const assignmentValue = (type: Type.Solved): string => {
 	switch(type._tag) {
+	case "false":
+	case "true":
+		return type._tag
 	case "literal":
 		return type.Value
 	case "table":
@@ -160,7 +179,8 @@ const unionOrder: Record<orderable["_tag"], number> = {
 	"nil": 10,
 	"unknown": 12,
 	"bound": 15,
-	"boolean": 20,
+	"true": 20,
+	"false": 21,
 	"number": 30,
 	"string": 40,
 	"function": 50,
@@ -170,23 +190,28 @@ const unionOrder: Record<orderable["_tag"], number> = {
 const memberRank = (t: Type.SolvedSingle) =>
 	unionOrder[t._tag === "literal" ? t.BaseType : t._tag]
 
-const annotateMembers = (members: ReadonlySet<Type.SolvedSingle>): string[] => Pipe(
+const annotateMembers = (members: Set<Type.SolvedSingle>): string[] => Pipe(
+	// We delay widening `true | false` into `boolean` until annotating.
+	members.has(Type.True) && members.has(Type.False),
+	//
 	// Zonking replaces metavariables with other types, so
 	// it's not really possible to store unions in sorted order.
 	//
 	// We can't sort until we know the text to break ties of equal rank.
-	// That means we either box in a record, or re-annotate when comparing.
-	// A box seems like the lesser evil.
-	members.values().map(a => ({
+	// That means we either box the elements in a record, or re-annotate
+	// when comparing. A box seems like the lesser evil.
+	hasBool => members.values().map(a => ({
 		Rank: memberRank(a),
-		Text: annotateWrapFunc(a),
+		Text: hasBool && isBoolean(a) ? "boolean" : annotateWrapFunc(a),
 	})).toArray(),
 	xs => xs.sort((a, b) => a.Rank === b.Rank
 		? a.Text.localeCompare(b.Text, "en-us")
 		: a.Rank - b.Rank
 	),
 	xs => xs.map(x => x.Text),
-	Array.Distinct,// Different literals can share a base type.
+	// See above - `true | false` turns into `boolean | boolean`.
+	// Also, different literals can share a base type.
+	Array.Distinct,
 )
 
 const annotateType = (t: Type.Solved): string => {
@@ -194,7 +219,8 @@ const annotateType = (t: Type.Solved): string => {
 	// ************ Branch ************
 	case "union": return annotateMembers(t.Members).join(" | ")
 	// ************ Leaf ************
-	case "boolean": return "boolean"
+	case "false": return "false"
+	case "true": return "true"
 	case "bound": return nameGeneric(t.Index)
 	case "class": return t.Name
 	case "function": {

@@ -59,3 +59,16 @@ Assignment_From_Function = 1
 
 ---@return nil
 function Assignment_New_Global_In_Function() end
+
+---@type boolean[]
+List_True = { }
+
+-- Unlike TypeScript, array literals lose their length.
+---@type boolean[]
+LIST_TRUE = { }
+
+---@type boolean[]
+List_Boolean = { }
+
+---@type (boolean | number)[]
+List_True_Number = { }

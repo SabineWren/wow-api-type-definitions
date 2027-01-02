@@ -29,15 +29,16 @@ export type FuncParam<MV> = Readonly<{ Name: string, Type: TypeTerm<MV> }>
 export type FuncReturn<MV> = Readonly<{ Name?: string | undefined, Type: TypeTerm<MV> }>
 
 export type Nil = Readonly<{ _tag: "nil" }>
+export type True = Readonly<{ _tag: "true" }>
+export type False = Readonly<{ _tag: "false" }>
 export type Unknown = Readonly<{ _tag: "unknown" }>
 export type ClassType = Readonly<{ _tag: "class", Name: string }>
 
-export type Boolean = Readonly<{ _tag: "boolean" }>
 export type Number = Readonly<{ _tag: "number" }>
 export type String = Readonly<{ _tag: "string" }>
 export type Literal = Readonly<{
 	_tag: "literal"
-	BaseType: Boolean["_tag"] | Number["_tag"] | String["_tag"]
+	BaseType: Number["_tag"] | String["_tag"]
 	Value: string
 }>
 
@@ -63,14 +64,15 @@ export type Table<MV> = Readonly<{
 
 /** Serializable types. */
 type flat<MV> =
-	| Boolean
 	| BoundVariable
 	| ClassType
+	| False
 	| Literal
 	| MV
 	| Nil
 	| Number
 	| String
+	| True
 	| Unknown
 /** Can be the contents of a union. Recursively serializable. */
 type single<MV> =
@@ -100,18 +102,17 @@ export const MkMeta = (id: number): MetaVariable =>
 	Intern({ _tag: "meta", Id: id as MvId })
 
 export const Nil: Nil = Intern({ _tag: "nil" })
-export const Boolean: Boolean = Intern({ _tag: "boolean" })
+export const True: True = Intern({ _tag: "true" })
+export const False: False = Intern({ _tag: "false" })
 export const Number: Number = Intern({ _tag: "number" })
 export const String: String = Intern({ _tag: "string" })
 export const Unknown: Unknown = Intern({ _tag: "unknown" })
 
 export const MkLiteral = (
-	baseType: typeof Boolean._tag | typeof Number._tag | typeof String._tag,
+	baseType: typeof Number._tag | typeof String._tag,
 	value: string,
 ): Literal =>
 	Intern({ _tag: "literal", BaseType: baseType, Value: value })
-
-export const False: Literal = MkLiteral("boolean", "false")
 
 export const MkTable = <MV extends never | MetaVariable>(
 	fields: Array<TableField<MV>>,
@@ -154,6 +155,7 @@ export const MkUnion = <MV extends never | MetaVariable>(...types: Array<TypeTer
 	else
 		return Intern({ _tag: "union", Members: union })
 }
+export const Boolean: Solved = MkUnion<never>(True, False)
 
 // ************ Functor ************
 export const Map = <

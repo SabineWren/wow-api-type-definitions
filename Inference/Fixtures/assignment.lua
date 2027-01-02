@@ -37,3 +37,11 @@ end
 function Assignment_New_Global_In_Function()
 	Assignment_From_Function = 1
 end
+
+List_True = { true, true }
+
+LIST_TRUE = { true, true }
+
+List_Boolean = { true, false }
+
+List_True_Number = { true, 1 }
