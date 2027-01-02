@@ -6,7 +6,6 @@ import * as Collect from "./Collect.type.ts"
 import { Zonk } from "./Zonk.pure.ts"
 import { Array, Set, State } from "./Lib/pure.ts"
 import { Option, Pipe } from "purity-seal"
-import { isBoolean } from "effect/Predicate"
 
 const id = <A>(a: A): A => a
 const bracket = (a: string): string => "(" + a + ")"
@@ -191,18 +190,19 @@ const memberRank = (t: Type.SolvedSingle) =>
 	unionOrder[t._tag === "literal" ? t.BaseType : t._tag]
 
 const annotateMembers = (members: Set<Type.SolvedSingle>): string[] => Pipe(
-	// We delay widening `true | false` into `boolean` until annotating.
 	members.has(Type.True) && members.has(Type.False),
-	//
 	// Zonking replaces metavariables with other types, so
 	// it's not really possible to store unions in sorted order.
 	//
 	// We can't sort until we know the text to break ties of equal rank.
 	// That means we either box the elements in a record, or re-annotate
 	// when comparing. A box seems like the lesser evil.
-	hasBool => members.values().map(a => ({
+	both_booleans => members.values().map(a => ({
 		Rank: memberRank(a),
-		Text: hasBool && isBoolean(a) ? "boolean" : annotateWrapFunc(a),
+		// We delay widening `true | false` into `boolean` until annotating.
+		Text: both_booleans && (a === Type.True || a === Type.False)
+			? "boolean"
+			: annotateWrapFunc(a),
 	})).toArray(),
 	xs => xs.sort((a, b) => a.Rank === b.Rank
 		? a.Text.localeCompare(b.Text, "en-us")
